@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[14]:
+# In[21]:
 
 
 import torch
@@ -52,7 +52,6 @@ config = {
     # Other
     "nu": 1.0,
     "spread_mult": 1.0,
-    "risk-free rate": 0.0413,
     "customer_arrival": 0.45, #random.random(),
     "seed": 42,
 }
@@ -313,17 +312,29 @@ def _get_terminal_values(n, stock_price, terminal_tau, rng, config):
 
     possible_prices = stock_price * np.exp((config["annual_drift"] - 0.5 * config["annual_volatility"]**2) * H + config["annual_volatility"] * np.sqrt(H) * Z)
 
-    possible_values = np.array([
-        black_scholes(
-            s,
-            config["strike"],
-            terminal_tau,
-            config["risk_free_rate"],
-            config["annual_volatility"],
-        )[0]
-        for s in possible_prices
-    ])
+    strike = config["strike"]
+    rate = config["risk_free_rate"]
+    vol = config["annual_volatility"]
 
+    if terminal_tau <= 0:
+        possible_values = np.maximum(possible_prices - strike, 0.0)
+    else:
+        discounted_strike = strike * np.exp(-rate * terminal_tau)
+        if vol == 0:
+            possible_values = np.maximum(possible_prices - discounted_strike, 0.0)
+        else:
+            vol_sqrt_tau = vol * np.sqrt(terminal_tau)
+            d1 = (
+                np.log(possible_prices / strike)
+                + (rate + 0.5 * vol**2) * terminal_tau
+            ) / vol_sqrt_tau
+            d2 = d1 - vol_sqrt_tau
+            possible_values = (
+                possible_prices * norm.cdf(d1)
+                - discounted_strike * norm.cdf(d2)
+            )
+
+    probabilities = np.full(n, 1.0 / n)
     probabilities = np.full(n, 1.0 / n)
 
     return possible_prices, possible_values, probabilities
@@ -427,6 +438,9 @@ def solve_gm_quotes(possible_values, probabilities, bid, ask, mu, C, config, tol
 
     fair_value = np.dot(values, probs)
 
+    if mu == 0.0:
+        return fair_value, fair_value
+
     lower = float(np.min(values))
     upper = float(np.max(values))
 
@@ -473,25 +487,28 @@ def solve_gm_quotes(possible_values, probabilities, bid, ask, mu, C, config, tol
 
     return new_bid, new_ask
 
-def arrival_types(rng, config):
+def arrival_parameters(config):
     informed = config["arrival_rate"]
     uninformed = config["customer_arrival"]
-    steps = config["step_minutes"]
 
-    lmbda = informed + uninformed
-    informed_ratio = informed / lmbda
+    if not all(np.isfinite(rate) and rate >= 0 for rate in (informed, uninformed)):
+        raise ValueError("Customer arrival rates must be finite and nonnegative")
 
-    n_customers = rng.poisson(lam=lmbda*steps)
+    total_rate = informed + uninformed
+    mu = informed / total_rate if total_rate > 0 else 0.0
+    return total_rate, mu
 
-    customers = []
 
-    for n in range(n_customers):
-        if rng.random() > informed_ratio:
-            customers.append("uninformed")
-        else:
-            customers.append("informed")
+def arrival_types(rng, config):
+    total_rate, mu = arrival_parameters(config)
+    if total_rate == 0:
+        return []
 
-    return customers
+    n_customers = rng.poisson(total_rate * config["step_minutes"])
+    return [
+        "informed" if rng.random() < mu else "uninformed"
+        for i in range(n_customers)
+    ]
 
 def _get_public_likelihoods(possible_prices, stock_price, step, config):
 
@@ -565,7 +582,7 @@ def hybrid_quote(nu, time, S_t, C, inventory, tau, possible_values, probabilitie
         raise ValueError("spread_multiplier must be finite and nonnegative")
 
 
-        as_bid, as_ask = avellaneda_stoikov(time, S_t, C, inventory, tau, config)
+    as_bid, as_ask = avellaneda_stoikov(time, S_t, C, inventory, tau, config)
     if not (0.0 <= as_bid <= as_ask and np.isfinite(as_ask)):
         raise ValueError(f"Invalid AS quotes at step {time}: {(as_bid, as_ask)}")
 
@@ -652,7 +669,7 @@ def simulate_day(config, *, seed=0):
         0.0,
     )
 
-    mu = config["arrival_rate"] / (config["arrival_rate"] + config["customer_arrival"])
+    _, mu = arrival_parameters(config)
     nu = config["nu"]
     spread_mult = config["spread_mult"]
 
@@ -739,19 +756,22 @@ def simulate_day(config, *, seed=0):
         else:
             public_fair_value = call
             gm_fair_value = call
-            bid, ask = call, call
+            bid, ask = np.nan, np.nan
         #bid, ask = avellaneda_stoikov(step*config["step_minutes"], stock_price, call, inventory, tau, config)
 
 
         pv = cash + config["contract_multiplier"] * inventory * call
         pnl = pv - initial_pv
-
+        is_close = step == config["num_steps"]    
 
         history.append({
             "gm_fair_value": gm_fair_value,
             "public_fair_value": public_fair_value,
-            "ess": 1 / np.sum(probabilities**2),
-            "belief_variance": np.dot(probabilities, (possible_values - np.dot(possible_values, probabilities))**2),
+            "ess": np.nan if is_close else 1.0 / np.sum(probabilities**2),
+            "belief_variance": (
+                np.nan if is_close
+                else np.dot(probabilities, (possible_values - gm_fair_value)**2)
+            ),
             "minute": step * config["step_minutes"],
             "stock_price": stock_price,
             "tau": tau,
@@ -763,10 +783,11 @@ def simulate_day(config, *, seed=0):
             "cash": cash,
             "inventory": inventory,
             "portfolio_value": pv,
-            "P&L": pnl
+            "P&L": pnl,
             "bid_size": 0,
             "ask_size": 0,
         })
+
         if step == config["num_steps"]:
             break
 
@@ -942,10 +963,4 @@ class MarketMaker(nn.Module):
         self.model = nn.Sequential(
             nn.Linear(
 """        
-
-
-# In[ ]:
-
-
-
 
