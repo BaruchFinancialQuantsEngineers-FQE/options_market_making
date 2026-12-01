@@ -1,9 +1,12 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[15]:
+# In[10]:
 
 
+import torch
+import torch.nn as nn
+from math import isfinite
 import math
 from scipy.stats import norm
 from scipy.special import logsumexp
@@ -380,8 +383,7 @@ def _get_uninformed_likelihoods(bid, ask, C, config):
 
     return p_buy, p_sell, p_none
 
-def _get_gm_quotes(possible_values, probabilities,
-                   P_buy_v, P_sell_v, config):
+def _get_gm_quotes(possible_values, probabilities, P_buy_v, P_sell_v, config):
 
     possible_values = np.asarray(possible_values)
     probabilities = np.asarray(probabilities)
@@ -403,11 +405,7 @@ def _get_gm_quotes(possible_values, probabilities,
 
     return bid, ask, buy_probs, sell_probs
 
-def solve_gm_quotes(
-    possible_values, probabilities,
-    bid, ask, mu, C, config,
-    tol=1e-6, max_iter=100
-):
+def solve_gm_quotes(possible_values, probabilities, bid, ask, mu, C, config, tol=1e-6, max_iter=100):
 
     values = np.asarray(possible_values)
     probs = np.asarray(probabilities)
@@ -542,7 +540,63 @@ def _get_combined_beliefs(log_prior, log_order_flow, initial_likelihoods, curren
     if not np.isfinite(normalizer):
         raise ValueError("All particle weights vanished")
 
-    return np.exp(log_weights - normalizer)    
+    return np.exp(log_weights - normalizer) 
+
+def hybrid_quote(nu, time, S_t, C, inventory, tau, possible_values, probabilities, bid, ask, mu, spread_mult, config):
+
+    if not 0.0 <= nu <= 1.0:
+        raise ValueError("nu must be between 0 and 1")
+    if not isfinite(spread_mult) or spread_mult < 0.0:
+        raise ValueError("spread_multiplier must be finite and nonnegative")
+
+
+    as_bid, as_ask = avellaneda_stoikov(time, S_t, C, inventory, tau, config)
+    un = 1 - nu
+    as_bid = un*as_bid
+    as_ask = un*as_ask
+
+    gm_bid, gm_ask = solve_gm_quotes(possible_values, probabilities, bid, ask, mu, C, config)
+    p_buy, _ = _get_likelihoods(
+        possible_values, gm_bid, gm_ask, mu, C, config
+    )
+    buy_weights = probabilities * p_buy
+    buy_mass = np.sum(buy_weights)
+
+    if not np.isfinite(buy_mass) or buy_mass <= 0.0:
+        print(f"minute={time}: GM ask has invalid buy probability")
+        return as_bid, as_ask
+
+    expected_given_buy = np.dot(possible_values, buy_weights) / buy_mass
+
+# Use your GM solver's residual tolerance here.
+    if not np.isclose(gm_ask, expected_given_buy, rtol=0.0, atol=1e-6):
+        print(
+            f"minute={time}: GM ask={gm_ask:.4f}, "
+            f"expected given buy={expected_given_buy:.4f}"
+        )
+        return as_bid, as_ask    
+    gm_bid = nu*gm_bid
+    gm_ask = nu*gm_ask
+
+
+    if not (0.0 <= as_bid <= as_ask and isfinite(as_ask)):
+        raise ValueError("AS quotes must be finite and satisfy 0 <= bid <= ask")
+    if not (0.0 <= gm_bid <= gm_ask and isfinite(gm_ask)):
+        raise ValueError("GM quotes must be finite and satisfy 0 <= bid <= ask")
+
+    bid = as_bid + gm_bid
+    ask = as_ask + gm_ask
+
+    half = (ask - bid) / 2
+    midpoint = bid + half 
+    half_spread = spread_mult * half
+    if time < 12:
+        print(f"minute={time}, posted ask={midpoint + half_spread:.4f}")
+        print(f"gm_ask:{gm_ask}")
+        print(f"as_ask{as_ask}")
+
+    return max(midpoint - half_spread, 0.0), midpoint + half_spread
+
 def simulate_day(config):
 
 
@@ -628,6 +682,7 @@ def simulate_day(config):
     for step in range(config["num_steps"] + 1):
         call, put = black_scholes(stock_price, config["strike"], tau, config["risk_free_rate"], config["annual_volatility"])
 
+
         if step < config["num_steps"]:
 
             new_likelihoods = _get_public_likelihoods(
@@ -664,20 +719,14 @@ def simulate_day(config):
                 possible_values, probabilities
             )
 
+            bid, ask = hybrid_quote(0.5, step*config["step_minutes"], stock_price, call, inventory, tau, possible_values, probabilities, bid, ask, mu, 1.0, config)
+
         else:
             public_fair_value = call
             gm_fair_value = call
+            bid, ask = call, call
         #bid, ask = avellaneda_stoikov(step*config["step_minutes"], stock_price, call, inventory, tau, config)
 
-        if step < config["num_steps"]:
-
-            bid, ask = solve_gm_quotes(
-                possible_values, probabilities,
-                bid, ask, mu, call, config
-            )
-
-        else:
-            bid, ask = call, call
 
         pv = cash + config["contract_multiplier"] * inventory * call
         pnl = pv - initial_pv
@@ -802,10 +851,7 @@ def simulate_day(config):
                 trades.append(trade)
 
             # 6. Reprice before the next customer
-            bid, ask = solve_gm_quotes(
-                possible_values, probabilities,
-                bid, ask, mu, call, config
-            )
+            bid, ask = hybrid_quote(0.5, step*config["step_minutes"], stock_price, call, inventory, tau, possible_values, probabilities, bid, ask, mu, 1.0, config)
 
         stock_price = stock_path[step + 1]
         tau = max(tau - mature_step, 0.0)
@@ -880,4 +926,19 @@ informed_markout = sum(
 
 print(f"Bot terminal markout from informed trades: ${informed_markout:.2f}")
 plot_it()
+
+"""
+class MarketMaker(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        self.model = nn.Sequential(
+            nn.Linear(
+"""        
+
+
+# In[ ]:
+
+
+
 
