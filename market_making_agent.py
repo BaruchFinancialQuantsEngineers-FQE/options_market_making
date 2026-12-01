@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[10]:
+# In[14]:
 
 
 import torch
@@ -50,6 +50,8 @@ config = {
     "max_size": 1.0,
 
     # Other
+    "nu": 1.0,
+    "spread_mult": 1.0,
     "risk-free rate": 0.0413,
     "customer_arrival": 0.45, #random.random(),
     "seed": 42,
@@ -163,6 +165,19 @@ def fill_simulator(C, bid, ask, config, rng):
 
     return bid_fill, ask_fill
 
+def resting_sizes(cash, inventory, bid, config):
+    limit = config["max_inventory"]
+    size = config["quote_size"]
+    mult = config["contract_multiplier"]
+
+    bid_size = max(0, min(size, limit - inventory))
+    ask_size = max(0, min(size, limit + inventory))
+
+    if bid > 0:
+        affordable = max(0, math.floor(cash / (mult * bid)))
+        bid_size = min(bid_size, affordable)
+
+    return bid_size, ask_size
 def execute_order(cash, inventory, bid, ask, bid_fill, ask_fill, config):
     size = config["quote_size"]
     mult = config["contract_multiplier"]
@@ -550,54 +565,54 @@ def hybrid_quote(nu, time, S_t, C, inventory, tau, possible_values, probabilitie
         raise ValueError("spread_multiplier must be finite and nonnegative")
 
 
-    as_bid, as_ask = avellaneda_stoikov(time, S_t, C, inventory, tau, config)
-    un = 1 - nu
-    as_bid = un*as_bid
-    as_ask = un*as_ask
+        as_bid, as_ask = avellaneda_stoikov(time, S_t, C, inventory, tau, config)
+    if not (0.0 <= as_bid <= as_ask and np.isfinite(as_ask)):
+        raise ValueError(f"Invalid AS quotes at step {time}: {(as_bid, as_ask)}")
 
-    gm_bid, gm_ask = solve_gm_quotes(possible_values, probabilities, bid, ask, mu, C, config)
-    p_buy, _ = _get_likelihoods(
-        possible_values, gm_bid, gm_ask, mu, C, config
-    )
-    buy_weights = probabilities * p_buy
-    buy_mass = np.sum(buy_weights)
+    blended_bid, blended_ask = as_bid, as_ask
 
-    if not np.isfinite(buy_mass) or buy_mass <= 0.0:
-        print(f"minute={time}: GM ask has invalid buy probability")
-        return as_bid, as_ask
-
-    expected_given_buy = np.dot(possible_values, buy_weights) / buy_mass
-
-# Use your GM solver's residual tolerance here.
-    if not np.isclose(gm_ask, expected_given_buy, rtol=0.0, atol=1e-6):
-        print(
-            f"minute={time}: GM ask={gm_ask:.4f}, "
-            f"expected given buy={expected_given_buy:.4f}"
+    if nu > 0.0:
+        tol = 1e-6
+        context = (
+            f"seed={config.get('seed')}, step={time}, nu={nu}, "
+            f"input_quotes=({bid}, {ask})"
         )
-        return as_bid, as_ask    
-    gm_bid = nu*gm_bid
-    gm_ask = nu*gm_ask
 
+        try:
+            gm_bid, gm_ask = solve_gm_quotes(
+                possible_values, probabilities, bid, ask, mu, C, config, tol=tol
+            )
+            context += f", gm_quotes=({gm_bid}, {gm_ask})"
 
-    if not (0.0 <= as_bid <= as_ask and isfinite(as_ask)):
-        raise ValueError("AS quotes must be finite and satisfy 0 <= bid <= ask")
-    if not (0.0 <= gm_bid <= gm_ask and isfinite(gm_ask)):
-        raise ValueError("GM quotes must be finite and satisfy 0 <= bid <= ask")
+            if not (0.0 <= gm_bid <= gm_ask and np.isfinite(gm_ask)):
+                raise ValueError("GM quotes must be finite, nonnegative, and ordered")
 
-    bid = as_bid + gm_bid
-    ask = as_ask + gm_ask
+            p_buy, p_sell = _get_likelihoods(
+                possible_values, gm_bid, gm_ask, mu, C, config
+            )
+            expected_bid, expected_ask, _, _ = _get_gm_quotes(
+                possible_values, probabilities, p_buy, p_sell, config
+            )
 
-    half = (ask - bid) / 2
-    midpoint = bid + half 
-    half_spread = spread_mult * half
-    if time < 12:
-        print(f"minute={time}, posted ask={midpoint + half_spread:.4f}")
-        print(f"gm_ask:{gm_ask}")
-        print(f"as_ask{as_ask}")
+            if not np.allclose(
+                [gm_bid, gm_ask], [expected_bid, expected_ask],
+                rtol=0.0, atol=tol
+            ):
+                raise ValueError(
+                    f"GM fixed-point check failed: "
+                    f"E[V|sell]={expected_bid}, E[V|buy]={expected_ask}"
+                )
+        except (ValueError, RuntimeError) as exc:
+            raise RuntimeError(f"GM quote failed ({context}): {exc}") from exc
 
+        blended_bid = (1.0 - nu) * as_bid + nu * gm_bid
+        blended_ask = (1.0 - nu) * as_ask + nu * gm_ask
+
+    midpoint = (blended_bid + blended_ask) / 2
+    half_spread = spread_mult * (blended_ask - blended_bid) / 2
     return max(midpoint - half_spread, 0.0), midpoint + half_spread
 
-def simulate_day(config):
+def simulate_day(config, *, seed=0):
 
 
     # Market
@@ -614,9 +629,7 @@ def simulate_day(config):
     trades = []
 
     # Random shock
-    seed_sequence = np.random.SeedSequence(
-        config["seed"]
-    )
+    seed_sequence = np.random.SeedSequence(seed)
 
     seeds = seed_sequence.spawn(4)
 
@@ -640,6 +653,8 @@ def simulate_day(config):
     )
 
     mu = config["arrival_rate"] / (config["arrival_rate"] + config["customer_arrival"])
+    nu = config["nu"]
+    spread_mult = config["spread_mult"]
 
     terminal_call, _ = black_scholes(
         stock_path[-1],
@@ -719,7 +734,7 @@ def simulate_day(config):
                 possible_values, probabilities
             )
 
-            bid, ask = hybrid_quote(0.5, step*config["step_minutes"], stock_price, call, inventory, tau, possible_values, probabilities, bid, ask, mu, 1.0, config)
+            bid, ask = hybrid_quote(nu, step*config["step_minutes"], stock_price, call, inventory, tau, possible_values, probabilities, bid, ask, mu, spread_mult, config)
 
         else:
             public_fair_value = call
@@ -748,111 +763,103 @@ def simulate_day(config):
             "cash": cash,
             "inventory": inventory,
             "portfolio_value": pv,
-            "P&L": pnl,
+            "P&L": pnl
+            "bid_size": 0,
+            "ask_size": 0,
         })
-
         if step == config["num_steps"]:
             break
 
-        customers = arrival_types(arrival_rng, config)
+        dt = config["step_minutes"]
+        total_rate = config["arrival_rate"] + config["customer_arrival"]
 
-        for customer in customers:
+        bid_left, ask_left = resting_sizes(cash, inventory, bid, config)
+        history[-1]["bid_size"] = bid_left
+        history[-1]["ask_size"] = ask_left
 
-            # 1. Calculate likelihoods at actual quotes
-            p_buy, p_sell = _get_likelihoods(
-                possible_values, bid, ask, mu, call, config
-            )
+        # Customer buy = fill at our ask. Customer sell = fill at our bid.
+        p_buy, p_sell = _get_likelihoods(
+            possible_values, bid, ask, mu, call, config
+        )
+        u_buy, u_sell, _ = _get_uninformed_likelihoods(
+            bid, ask, call, config
+        )
 
-            p_none = np.clip(
-                1 - p_buy - p_sell, 0, 1
-            )
+        # Given a Poisson arrival count, the arrival times within the
+        # interval have the distribution of sorted uniform draws.
+        customers = arrival_types(arrival_rng, config) if total_rate > 0 else []
+        times = np.sort(arrival_rng.uniform(0.0, dt, size=len(customers)))
 
-            # 2. Generate customer decision
+        # Only observable fills will advance this clock.
+        last_fill_time = 0.0
+
+        for arrival_time, customer in zip(times, customers):
             if customer == "uninformed":
-
-                u_buy, u_sell, u_none = (
-                    _get_uninformed_likelihoods(
-                        bid, ask, call, config
-                    )
-                )
-
-                U = arrival_rng.random()
-
-                if U < u_buy:
-                    customer_action = "buy"
-
-                elif U < u_buy + u_sell:
-                    customer_action = "sell"
-
-                else:
-                    customer_action = None
-
-                if customer_action is None:
-                    order = None
-
-                else:
+                draw = arrival_rng.random()
+                if draw < u_buy:
                     order = {
-                        "position": customer_action,
-                        "price": (
-                            ask if customer_action == "buy"
-                            else bid
-                        ),
-                        "quantity": config["quote_size"]
+                        "position": "buy", "price": ask,
+                        "quantity": config["quote_size"],
                     }
-
+                elif draw < u_buy + u_sell:
+                    order = {
+                        "position": "sell", "price": bid,
+                        "quantity": config["quote_size"],
+                    }
+                else:
+                    order = None
             else:
-
                 order = informed.fill_order(
-                    bid,
-                    ask,
-                    config["kyle_beta"],
-                    config["max_size"]
+                    bid, ask, config["kyle_beta"], config["max_size"]
                 )
 
-                customer_action = (
-                    None if order is None
-                    else order["position"]
-                )
+            if order is None:
+                continue
 
-            # 3. Update beliefs from customer decision
-            if customer_action == "buy":
-                likelihood = p_buy
+            customer_buys = order["position"] == "buy"
+            available = ask_left if customer_buys else bid_left
+            if available < 1:
+                continue
 
-            elif customer_action == "sell":
-                likelihood = p_sell
-
-            else:
-                likelihood = p_none
-
-            with np.errstate(divide="ignore"):
-                log_order_flow += np.log(likelihood)
-
-            probabilities = _get_combined_beliefs(
-                log_prior,
-                log_order_flow,
-                initial_likelihoods,
-                old_likelihoods
-            )
-
-            # 4. Execute at the original quoted price
+            order["quantity"] = min(order["quantity"], available)
             cash, inventory, executed = execute_special_order(
                 cash, inventory, order, config
             )
+            if not executed:
+                continue
 
-            # 5. Record executed trades
+            # Use the sides that were live BEFORE this fill consumed size.
+            fill_rate = total_rate * (
+                p_buy * (ask_left > 0) + p_sell * (bid_left > 0)
+            )
+            log_order_flow -= fill_rate * (arrival_time - last_fill_time)
+
+            side_probability = p_buy if customer_buys else p_sell
+            with np.errstate(divide="ignore"):
+                log_order_flow += np.log(side_probability)
+
+            last_fill_time = arrival_time
+
             for trade in executed:
+                if customer_buys:
+                    ask_left -= trade["quantity"]
+                else:
+                    bid_left -= trade["quantity"]
 
-                trade["minute"] = (
-                    step * config["step_minutes"]
-                )
-
-                trade["source"] = customer
-
+                trade["minute"] = step * dt + arrival_time
+                trade["source"] = customer  # Simulation diagnostics only.
                 trades.append(trade)
 
-            # 6. Reprice before the next customer
-            bid, ask = hybrid_quote(0.5, step*config["step_minutes"], stock_price, call, inventory, tau, possible_values, probabilities, bid, ask, mu, 1.0, config)
+        # Silence from the last fill to minute-end also carries information.
+        # On a zero-fill minute, this covers the entire interval.
+        fill_rate = total_rate * (
+            p_buy * (ask_left > 0) + p_sell * (bid_left > 0)
+        )
+        log_order_flow -= fill_rate * (dt - last_fill_time)
 
+        probabilities = _get_combined_beliefs(
+            log_prior, log_order_flow, initial_likelihoods, old_likelihoods
+        )
         stock_price = stock_path[step + 1]
         tau = max(tau - mature_step, 0.0)
 
