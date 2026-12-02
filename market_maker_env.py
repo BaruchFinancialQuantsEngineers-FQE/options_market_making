@@ -52,7 +52,14 @@ class MarketMakingEnv(gym.env):
 
     def _get_info(self):
 
-    def reset(self):
+        return {
+            "minute": self.minute,
+            "cash": self.cash,
+            "inventory": self.inventory,
+            "portfolio_value": self._get_PV()
+        }
+
+    def reset(self, seed=None):
         super().reset(seed=seed)
         config = self.config
 
@@ -82,5 +89,75 @@ class MarketMakingEnv(gym.env):
         self.arrival_rng = np.random.default_rng(seeds[2])
         signal_rng = np.random.default_rng(seeds[3])
 
+        self.stock_path = [self.stock_price]
+
+        for step in range(self.num_steps):
+
+            self.stock_path.append(
+                simulate_stock_price(
+                    self.stock_path[-1],
+                    config,
+                    stock_rng
+                )
+            )
+
+        terminal_tau = max(
+            self.tau - self.num_steps * self.mature_step,
+            0.0
+        )
+
+        _, self.mu = arrival_parameters(config)
+
+        terminal_call, _ = black_scholes(
+            self.stock_path[-1],
+            config["strike"],
+            terminal_tau,
+            config["risk_free_rate"],
+            config["annual_volatility"]
+        )
+
+        self.informed = InformedTraders(
+            V=terminal_call,
+            rng=signal_rng,
+            sig=config["signal"]
+        )
+
+        self.call, self.put = black_scholes(
+            self.stock_price,
+            config["strike"],
+            self.tau,
+            config["risk_free_rate"],
+            config["annual_volatility"]
+        )
+
+        self.possible_prices, self.possible_values, self.probabilities = _get_terminal_values(5000, self.stock_price, terminal_tau, particle_rng, config)
+        self.old_likelihoods = _get_public_likelihoods(
+            self.possible_prices,
+            self.stock_price,
+            0,
+            config
+        )
+
+        self.initial_likelihoods = (self.old_likelihoods.copy())
+
+        self.log_prior = np.log(self.probabilities)
+
+        self.log_order_flow = np.zeros_like(self.possible_values, dtype=float)
+
+        self.initial_pv = self._get_portfolio_value()
+
+        self.bid, self.ask = strategy(self.call, config)
+
+        self._update_market_state()
+
+        return self._get_obs(), self._get_info()
+
     def step(self, action):
+
+    def _update_market_state(self):
+
+    def _get_PV(self):
+        return self.cash + self.multiplier * self.inventory * self.C
+
+
 
