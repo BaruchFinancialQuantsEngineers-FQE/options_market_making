@@ -49,6 +49,20 @@ class MarketMakingEnv(gym.env):
 
 
     def _get_obs(self):
+        normalized_inventory = self.inventory / self.config["max_inventory"]
+
+        return [
+            normalized_inventory,
+            390 - self.minute,
+            self.call,
+            self.put,
+            self._get_moneyness(),
+            self._get_delta(),
+            self._get_recent_return(),
+            self._get_realized_volatility(),
+
+
+
 
     def _get_info(self):
 
@@ -73,6 +87,9 @@ class MarketMakingEnv(gym.env):
 
         self.history = []
         self.trades = []
+
+        self.current_step = 0
+        self.minute = 0
 
         if seed is None:
             seed = int(
@@ -153,11 +170,87 @@ class MarketMakingEnv(gym.env):
         return self._get_obs(), self._get_info()
 
     def step(self, action):
+        config = self.config
+        initial_pv = self._get_PV()
+
+        self.current_step += 1
+        self.minute = self.current_step * self.dt
+
+        nu, spread_mult = action
+
+        self.bid, self.ask = hybrid_quotes(
+            nu,
+            self.minute,
+            self.S_t,
+            self.C,
+            self.inventory,
+            self.tau,
+            self.possible_values,
+            self.probabilities,
+            self.bid,
+            self.ask,
+            self.mu,
+            spread_mult,
+            config
+        )
 
     def _update_market_state(self):
 
     def _get_PV(self):
         return self.cash + self.multiplier * self.inventory * self.C
+    def _get_moneyness(self):
+        strike = self.config["strike_price"]
+        vol = self.config["annual_volatility"]
+        denom = vol * np.sqrt(max(self.tau, 1e-8))
+        std_moneyness = np.clip(np.log(self.stock_price / strike) / denom, -5.0, 5.0)
+
+        return std_moneyness
+
+    def _get_delta(self):
+        S_t = self.config["stock_price"]
+        sig = self.config["annual_volatility"]
+        tau = self.config["time_to_expiry_years"]
+
+        d_1 = (math.log(S_t/K) + (r + sig**2/2)*tau ) / (sig*math.sqrt(tau))
+
+        return norm.cdf(d_1)
+
+    def _get_recent_return(self, window=10):
+
+        t = self.current_step
+
+        if t == 0:
+            return 0.0
+
+        start = max(0, t - window)
+
+        recent_return = np.log(self.stock_price / self.stock_path[start])
+
+        return recent_return
+
+    def _get_realized_volatility(self, window=20):
+
+        t = self.current_step
+
+        if t < 2:
+            return self.config["annual_volatility"]
+
+        start = max(0, t - window)
+
+        prices = np.array(self.stock_path[start:t + 1])
+
+        returns = np.diff(np.log(prices))
+
+        step_vol = np.std(returns, ddof=1)
+
+        steps_per_year = (self.config["trading_days_per_year"] * 390 / self.dt)
+
+        annual_vol = (step_vol * np.sqrt(steps_per_year))
+
+        return annual_vol
+
+
+
 
 
 
