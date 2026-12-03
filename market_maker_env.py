@@ -6,7 +6,10 @@
 
 import gymnasium as gym
 from gymnasium import spaces
-import numpy as npfrom market_making_agent import (
+from scipy.stats import norm
+from collections import deque
+import numpy as np
+from market_making_agent import (
     simulate_day,
     config,
     simulate_stock_price,
@@ -18,6 +21,7 @@ import numpy as npfrom market_making_agent import (
     _get_combined_beliefs,
     _update_public_beliefs,
     strategy,
+    avellaneda_stoikov,
     hybrid_quote,
     resting_sizes,
     _get_likelihoods,
@@ -28,7 +32,7 @@ import numpy as npfrom market_making_agent import (
 
 
 
-class MarketMakingEnv(gym.env):
+class MarketMakingEnv(gym.Env):
     def __init__(self, config):
         super().__init__()
 
@@ -43,23 +47,45 @@ class MarketMakingEnv(gym.env):
         self.total_rate = (config["arrival_rate"] + config["customer_arrival"])
 
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape = (2,), dtype=np.float32)
-        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(num_metrics,), dtype=np.float32)
+        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(16,), dtype=np.float32) # enter |obs vector| once done
 
 
 
 
     def _get_obs(self):
-        normalized_inventory = self.inventory / self.config["max_inventory"]
 
-        return [
+        config = self.config
+
+        option_scale = max(self.initial_call, 1e-8)
+        cash_scale = max(self.initial_cash, 1e-8)
+        vol_scale = max(self.annual_vol, 1e-8)
+        spread_scale = max(config["half_spread"], 1e-8)
+
+        normalized_inventory = self.inventory / max(config["max_inventory"], 1)
+
+        time_remaining = 1 - self.current_step / self.num_steps
+
+
+        obs = np.array([
             normalized_inventory,
-            390 - self.minute,
-            self.call,
-            self.put,
+            self.cash / cash_scale,
+            time_remaining,
+            self.call / option_scale,
             self._get_moneyness(),
             self._get_delta(),
-            self._get_recent_return(),
-            self._get_realized_volatility(),
+            self._get_recent_return() * 1000,
+            self._get_realized_volatility() / vol_scale,
+            (self.gm_fair_value - self.call) / option_scale,
+            (self.gm_fair_value - self.public_fair_value) / option_scale,
+            np.sqrt(self.belief_variance()) / option_scale,
+            self._get_posterior_informed(),
+            self._get_order_flow(),
+            self._get_trade_intensity(),
+            self._get_as_hfspread() / spread_scale,
+            self._get_gm_hfspread() / spread_scale
+        ], dtype=np.float32)
+
+    return obs
 
 
 
@@ -73,20 +99,22 @@ class MarketMakingEnv(gym.env):
             "portfolio_value": self._get_PV()
         }
 
-    def reset(self, seed=None):
+    def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         config = self.config
 
-        self.current_step = 0
-
         self.stock_price = config["initial_stock_price"]
         self.tau = config["time_to_expiry_years"]
+        self.annual_vol = config["annual_volatility"]
 
         self.cash = config["initial_cash"]
+        self.initial_cash = config["initial_cash"]
         self.inventory = config["initial_inventory"]
 
         self.history = []
         self.trades = []
+        self.order_flow = []
+        self.informed_estimates = deque(maxlen=20)
 
         self.current_step = 0
         self.minute = 0
@@ -147,6 +175,8 @@ class MarketMakingEnv(gym.env):
             config["annual_volatility"]
         )
 
+        self.initial_call = self.call
+
         self.possible_prices, self.possible_values, self.probabilities = _get_terminal_values(5000, self.stock_price, terminal_tau, particle_rng, config)
         self.old_likelihoods = _get_public_likelihoods(
             self.possible_prices,
@@ -161,7 +191,7 @@ class MarketMakingEnv(gym.env):
 
         self.log_order_flow = np.zeros_like(self.possible_values, dtype=float)
 
-        self.initial_pv = self._get_portfolio_value()
+        self.initial_pv = self._get_PV()
 
         self.bid, self.ask = strategy(self.call, config)
 
@@ -169,20 +199,27 @@ class MarketMakingEnv(gym.env):
 
         return self._get_obs(), self._get_info()
 
+
     def step(self, action):
+
         config = self.config
+
+        if self.current_step >= self.num_steps:
+            raise RuntimeError("Episode finished, call reset()")
+
         initial_pv = self._get_PV()
 
-        self.current_step += 1
-        self.minute = self.current_step * self.dt
+
 
         nu, spread_mult = action
+        nu = float(nu)
+        spread_mult = float(spread_mult)
 
         self.bid, self.ask = hybrid_quotes(
             nu,
             self.minute,
-            self.S_t,
-            self.C,
+            self.stock_price,
+            self.call,
             self.inventory,
             self.tau,
             self.possible_values,
@@ -194,10 +231,246 @@ class MarketMakingEnv(gym.env):
             config
         )
 
+        bid_rs, ask_rs = resting_sizes(self.cash, self.inventory, self.bid, config)
+
+        self._record_history(bid_size=bid_rs, ask_size=ask_rs)
+
+        p_buy, p_sell = _get_likelihoods(
+            self.possible_values,
+            self.bid,
+            self.ask,
+            self.mu,
+            self.call,
+            config
+        )
+
+        u_buy, u_sell, _ = _get_uninformed_likelihoods(
+            self.bid,
+            self.ask,
+            self.call,
+            config
+        )
+
+        customers = (
+            arrival_types(self.arrival_rng, config)
+            if self.total_rate > 0
+            else []
+        )
+
+        times = np.sort(self.arrival_rng.uniform(0.0, self.dt, size=len(customers)))
+
+        last_fill_time = 0.0
+
+        for arrival_time, customer in zip(times, customers):
+
+            if customer == "uninformed":
+
+                draw = self.arrival_rng.random()
+
+                if draw < u_buy:
+
+                    order = {
+                        "position": "buy",
+                        "price": self.ask,
+                        "quantity": config["quote_size"]
+                    }
+
+                elif draw < u_buy + u_sell:
+
+                    order = {
+                        "position": "sell",
+                        "price": self.bid,
+                        "quantity": config["quote_size"]
+                    }
+
+                else:
+                    order = None
+
+            else:
+
+                order = self.informed.fill_order(
+                    self.bid,
+                    self.ask,
+                    config["kyle_beta"],
+                    config["max_size"]
+                )
+
+            if order is None:
+                continue
+
+            customer_buys = order["position"] == "buy"
+
+            available = (
+                ask_left if customer_buys else bid_left
+            )
+
+            if available < 1:
+                continue
+
+            order["quantity"] = min(
+                order["quantity"],
+                available
+            )
+
+            self.cash, self.inventory, executed = (
+                execute_special_order(
+                    self.cash,
+                    self.inventory,
+                    order,
+                    config
+                )
+            )
+
+            if not executed:
+                continue
+
+            self.order_flow.append({
+                "minute": (self.current_step * self.dt + arrival_time),
+                "customer_buys": customer_buys,
+                "quantity": sum(trade["quantity"] for trade in executed)
+            })
+
+            fill_rate = self.total_rate * (
+                p_buy * (ask_left > 0)
+                + p_sell * (bid_left > 0)
+            )
+
+            self.log_order_flow -= fill_rate * (
+                arrival_time - last_fill_time
+            )
+
+            side_probability = (
+                p_buy if customer_buys else p_sell
+            )
+
+            pre_fill_probs = _get_combined_beliefs(self.log_prior, self.log_order_flow, self.initial_likelihoods, self.old_likelihoods)
+
+            uninformed_probability = (u_buy if customer_buys else u_sell)
+
+            informed_estimate = self._get_informed_probability(side_probability, uninformed_probability, pre_fill_probs))
+
+            self.informed_estimates.append(informed_estimate)
+
+            with np.errstate(divide="ignore"):
+
+                self.log_order_flow += np.log(side_probability)
+
+            last_fill_time = arrival_time
+
+            for trade in executed:
+
+                if customer_buys:
+                    ask_left -= trade["quantity"]
+
+                else:
+                    bid_left -= trade["quantity"]
+
+                trade["minute"] = (
+                    self.current_step * self.dt
+                    + arrival_time
+                )
+
+                trade["source"] = customer
+
+                self.trades.append(trade)
+
+            self.current_step += 1
+            self.minute = self.current_step * self.dt
+
+
+
+    def _record_history(self, bid_size=0, ask_size=0):
+
+        pv = self._get_PV()
+
+        pnl = pv - self.initial_pv
+
+        is_close = (self.current_step == self.num_steps)
+
+        self.history.append({
+            "gm_fair_value": self.gm_fair_value,
+            "public_fair_value": self.public_fair_value,
+            "ess": (
+                np.nan if is_close
+                else 1.0 / np.sum(self.probabilities**2)
+            ),
+            "belief_variance": self.belief_variance(),
+            "minute": self.current_step * self.dt,
+            "stock_price": self.stock_price,
+            "tau": self.tau,
+            "call_value": self.call,
+            "put_value": self.put,
+            "bid": self.bid,
+            "ask": self.ask,
+            "spread": self.ask - self.bid,
+            "cash": self.cash,
+            "inventory": self.inventory,
+            "portfolio_value": pv,
+            "P&L": pnl,
+            "bid_size": bid_size,
+            "ask_size": ask_size
+        })
+
+    def belief_variance(self):
+        if self.current_step >= self.num_steps:
+            return 0.0
+
+        return np.dot(self.probabilities, (self.possible_values - self.gm_fair_value)**2)
+
+
     def _update_market_state(self):
+        def _update_market_state(self):
+
+        config = self.config
+
+        self.call, self.put = black_scholes(
+            self.stock_price,
+            config["strike"],
+            self.tau,
+            config["risk_free_rate"],
+            config["annual_volatility"]
+        )
+
+        if self.current_step == self.num_steps:
+
+            self.public_fair_value = self.call
+            self.gm_fair_value = self.call
+
+            self.bid = np.nan
+            self.ask = np.nan
+
+            return
+
+        new_likelihoods = _get_public_likelihoods(
+            self.possible_prices,
+            self.stock_price,
+            self.current_step,
+            config
+        )
+
+        self.probabilities = _get_combined_beliefs(
+            self.log_prior,
+            self.log_order_flow,
+            self.initial_likelihoods,
+            new_likelihoods
+        )
+
+        self.old_likelihoods = new_likelihoods
+
+        public_probs = _update_public_beliefs(
+            np.full(len(self.possible_values), 1 / len(self.possible_values)),
+            self.initial_likelihoods,
+            self.old_likelihoods
+        )
+
+        self.public_fair_value = np.dot(self.possible_values, public_probs)
+
+        self.gm_fair_value = np.dot(self.possible_values, self.probabilities)
+
 
     def _get_PV(self):
         return self.cash + self.multiplier * self.inventory * self.C
+
     def _get_moneyness(self):
         strike = self.config["strike_price"]
         vol = self.config["annual_volatility"]
@@ -207,7 +480,8 @@ class MarketMakingEnv(gym.env):
         return std_moneyness
 
     def _get_delta(self):
-        S_t = self.config["stock_price"]
+
+        S_t = self.stock_price
         sig = self.config["annual_volatility"]
         tau = self.config["time_to_expiry_years"]
 
@@ -249,7 +523,77 @@ class MarketMakingEnv(gym.env):
 
         return annual_vol
 
+    def _get_informed_probability(self, side_likelihood, uninformed_likelihood, probabilities):
 
+        total_probability = np.dot(probabilities, side_likelihood)
+
+        if total_probability <= 1e-12:
+            return self.mu
+
+        informed_component = (total_probability - (1 - self.mu) * uninformed_likelihood)
+
+        posterior = (informed_component / total_probability)
+
+        return float(np.clip(posterior, 0.0, 1.0))
+
+    def _get_posterior_informed(self):
+
+        if len(self.informed_estimates) == 0:
+            return self.mu
+
+        return float(np.mean(self.informed_estimates))
+
+    def _get_order_flow(self):
+        minute = self.current_step * self.dt
+        recent_trades = [
+            trade for trade in self.order_flow
+            if now - window <= trade["minute"] < now
+        ]
+
+        buy_volume = sum(
+            trade["quantity"]
+            for trade in recent_trades
+            if trade["customer_buys"]
+        )
+
+        sell_volume = sum(
+            trade["quantity"]
+            for trade in recent_trades
+            if not trade["customer_buys"]
+        )
+
+        total_volume = buy_volume + sell_volume
+
+        if total_volume == 0:
+            return 0.0
+
+        return (buy_volume - sell_volume) / total_volume
+
+    def _get_trade_intensity(self, window=20):
+
+       now = self.current_step * self.dt
+
+        elapsed = min(now, window)
+
+        if elapsed == 0:
+            return 0.0
+
+        recent_trades = [
+            trade for trade in self.order_flow
+            if now - window <= trade["minute"] < now
+        ]
+
+        return len(recent_trades) / elapsed
+
+    def _get_as_hfspread(self):
+        bid, ask = avellaneda_stoikov(self.minute, self.stock_price, self.call, self.inventory, self.tau, self.config)
+
+        return (ask - bid)/2
+
+    def _get_gm_hfspread(self):
+        bid, ask = hybrid_quote(1.0, self.current_step * self.dt, self.stock_price, self.call, self.inventory, self.tau, self.possible_values, self.probabilities, self.bid, self.ask, self.mu, 1.0, config)
+
+        return (ask - bid)/2
 
 
 
