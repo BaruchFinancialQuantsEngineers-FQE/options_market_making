@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[ ]:
+# In[3]:
 
 
 import gymnasium as gym
@@ -92,11 +92,15 @@ class MarketMakingEnv(gym.Env):
 
     def _get_info(self):
 
+        pv = self._get_PV()
+
         return {
             "minute": self.minute,
             "cash": self.cash,
             "inventory": self.inventory,
-            "portfolio_value": self._get_PV()
+            "portfolio_value": pv,
+            "PnL": pv - self.initial_pv,
+            "total_fills": len(self.trades)
         }
 
     def reset(self, *, seed=None, options=None):
@@ -211,11 +215,9 @@ class MarketMakingEnv(gym.Env):
 
 
 
-        nu, spread_mult = action
-        nu = float(nu)
-        spread_mult = float(spread_mult)
+        nu, spread_mult = self.action_choice(action)
 
-        self.bid, self.ask = hybrid_quotes(
+        self.bid, self.ask = hybrid_quote(
             nu,
             self.minute,
             self.stock_price,
@@ -301,7 +303,7 @@ class MarketMakingEnv(gym.Env):
             customer_buys = order["position"] == "buy"
 
             available = (
-                ask_left if customer_buys else bid_left
+                ask_rs if customer_buys else bid_rs
             )
 
             if available < 1:
@@ -331,8 +333,8 @@ class MarketMakingEnv(gym.Env):
             })
 
             fill_rate = self.total_rate * (
-                p_buy * (ask_left > 0)
-                + p_sell * (bid_left > 0)
+                p_buy * (ask_rs > 0)
+                + p_sell * (bid_rs > 0)
             )
 
             self.log_order_flow -= fill_rate * (
@@ -347,7 +349,7 @@ class MarketMakingEnv(gym.Env):
 
             uninformed_probability = (u_buy if customer_buys else u_sell)
 
-            informed_estimate = self._get_informed_probability(side_probability, uninformed_probability, pre_fill_probs))
+            informed_estimate = self._get_informed_probability(side_probability, uninformed_probability, pre_fill_probs)
 
             self.informed_estimates.append(informed_estimate)
 
@@ -360,10 +362,10 @@ class MarketMakingEnv(gym.Env):
             for trade in executed:
 
                 if customer_buys:
-                    ask_left -= trade["quantity"]
+                    ask_rs -= trade["quantity"]
 
                 else:
-                    bid_left -= trade["quantity"]
+                    bid_rs -= trade["quantity"]
 
                 trade["minute"] = (
                     self.current_step * self.dt
@@ -377,6 +379,50 @@ class MarketMakingEnv(gym.Env):
             self.current_step += 1
             self.minute = self.current_step * self.dt
 
+        fill_rate = self.total_rate * (p_buy * (ask_left > 0) + p_sell * (bid_left > 0))
+
+        self.log_order_flow -= fill_rate * (self.dt - last_fill_time)
+
+        self.probabilities = _get_combined_beliefs(
+            self.log_prior,
+            self.log_order_flow,
+            self.initial_likelihoods,
+            self.old_likelihoods
+        )
+
+        self.current_step += 1
+
+        self.minute = self.current_step * self.dt
+
+        self.stock_price = self.stock_path[
+            self.current_step
+        ]
+
+        self.tau = max(
+            self.tau - self.mature_step,
+            0.0
+        )
+
+        self._update_market_state()
+
+        final_pv = self._get_PV()
+
+        reward = final_pv - initial_pv
+
+        terminated = self.current_step >= self.num_steps
+
+        truncated = False
+
+        if terminated:
+            self._record_history(bid_size=0, ask_size=0)
+
+        return (
+            self._get_obs(),
+            float(reward),
+            terminated,
+            truncated,
+            self._get_info()
+        )
 
 
     def _record_history(self, bid_size=0, ask_size=0):
@@ -394,7 +440,10 @@ class MarketMakingEnv(gym.Env):
                 np.nan if is_close
                 else 1.0 / np.sum(self.probabilities**2)
             ),
-            "belief_variance": self.belief_variance(),
+            "belief_variance": (
+                np.nan if is_close
+                else self.belief_variance()
+            ),
             "minute": self.current_step * self.dt,
             "stock_price": self.stock_price,
             "tau": self.tau,
@@ -419,7 +468,6 @@ class MarketMakingEnv(gym.Env):
 
 
     def _update_market_state(self):
-        def _update_market_state(self):
 
         config = self.config
 
@@ -469,25 +517,38 @@ class MarketMakingEnv(gym.Env):
 
 
     def _get_PV(self):
-        return self.cash + self.multiplier * self.inventory * self.C
+        return self.cash + self.multiplier * self.inventory * self.call
 
     def _get_moneyness(self):
-        strike = self.config["strike_price"]
+        strike = self.config["strike"]
         vol = self.config["annual_volatility"]
-        denom = vol * np.sqrt(max(self.tau, 1e-8))
-        std_moneyness = np.clip(np.log(self.stock_price / strike) / denom, -5.0, 5.0)
+        denom = max(vol * np.sqrt(max(self.tau, 0.0),1e-8))
+        std_moneyness = np.log(self.stock_price / strike) / denom
 
-        return std_moneyness
+        return float(np.clip(std_moneyness, -5.0, 5.0))
 
     def _get_delta(self):
 
         S_t = self.stock_price
+        K = self.config["strike"]
+        r = self.config["risk_free_rate"]
         sig = self.config["annual_volatility"]
-        tau = self.config["time_to_expiry_years"]
+        tau = self.tau
 
-        d_1 = (math.log(S_t/K) + (r + sig**2/2)*tau ) / (sig*math.sqrt(tau))
+        if tau <= 0:
+            if S_t == K:
+                return 0.5
+            return float(S_t > K)
 
-        return norm.cdf(d_1)
+        if sig <= 0:
+            discounted_strike = K * np.exp(-r * tau)
+            if S_t == discounted_strike:
+                return 0.5
+            return float(S_t > discounted_strike)
+
+        d_1 = (np.log(S_t / K) + (r + sig**2 / 2) * tau) / (sig * np.sqrt(tau))
+
+        return float(norm.cdf(d_1))
 
     def _get_recent_return(self, window=10):
 
@@ -543,8 +604,8 @@ class MarketMakingEnv(gym.Env):
 
         return float(np.mean(self.informed_estimates))
 
-    def _get_order_flow(self):
-        minute = self.current_step * self.dt
+    def _get_order_flow(self, window=20):
+        now = self.current_step * self.dt
         recent_trades = [
             trade for trade in self.order_flow
             if now - window <= trade["minute"] < now
@@ -571,7 +632,7 @@ class MarketMakingEnv(gym.Env):
 
     def _get_trade_intensity(self, window=20):
 
-       now = self.current_step * self.dt
+        now = self.current_step * self.dt
 
         elapsed = min(now, window)
 
@@ -586,15 +647,33 @@ class MarketMakingEnv(gym.Env):
         return len(recent_trades) / elapsed
 
     def _get_as_hfspread(self):
+        if self.current_step >= self.mum_steps:
+            return 0.0
+
         bid, ask = avellaneda_stoikov(self.minute, self.stock_price, self.call, self.inventory, self.tau, self.config)
 
         return (ask - bid)/2
 
     def _get_gm_hfspread(self):
-        bid, ask = hybrid_quote(1.0, self.current_step * self.dt, self.stock_price, self.call, self.inventory, self.tau, self.possible_values, self.probabilities, self.bid, self.ask, self.mu, 1.0, config)
+        if self.current_step >= self.mum_steps:
+            return 0.0
+        bid, ask = hybrid_quote(1.0, self.current_step * self.dt, self.stock_price, self.call, self.inventory, self.tau, self.possible_values, self.probabilities, self.bid, self.ask, self.mu, 1.0, self.config)
 
         return (ask - bid)/2
 
 
+    def action_choice(self, action):
 
+        action = np.asarray(action, dtype=np.float64)
+
+        if action.shape != (2,) or not np.all(np.isfinite(action)):
+            raise ValueError("Invalid action")
+
+        action = np.clip(action, -1.0, 1.0)
+
+        nu = (action[0] + 1.0) / 2.0
+
+        spread_mult = 0.5 + 1.5 * (action[1] + 1.0) / 2.0
+
+        return float(nu), float(spread_mult)
 
