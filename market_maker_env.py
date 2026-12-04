@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[3]:
+# In[27]:
 
 
 import gymnasium as gym
@@ -85,7 +85,7 @@ class MarketMakingEnv(gym.Env):
             self._get_gm_hfspread() / spread_scale
         ], dtype=np.float32)
 
-    return obs
+        return obs
 
 
 
@@ -376,10 +376,9 @@ class MarketMakingEnv(gym.Env):
 
                 self.trades.append(trade)
 
-            self.current_step += 1
-            self.minute = self.current_step * self.dt
 
-        fill_rate = self.total_rate * (p_buy * (ask_left > 0) + p_sell * (bid_left > 0))
+
+        fill_rate = self.total_rate * (p_buy * (ask_rs > 0) + p_sell * (bid_rs > 0))
 
         self.log_order_flow -= fill_rate * (self.dt - last_fill_time)
 
@@ -522,7 +521,7 @@ class MarketMakingEnv(gym.Env):
     def _get_moneyness(self):
         strike = self.config["strike"]
         vol = self.config["annual_volatility"]
-        denom = max(vol * np.sqrt(max(self.tau, 0.0),1e-8))
+        denom = max(vol * np.sqrt(max(self.tau, 0.0)), 1e-8)
         std_moneyness = np.log(self.stock_price / strike) / denom
 
         return float(np.clip(std_moneyness, -5.0, 5.0))
@@ -647,7 +646,7 @@ class MarketMakingEnv(gym.Env):
         return len(recent_trades) / elapsed
 
     def _get_as_hfspread(self):
-        if self.current_step >= self.mum_steps:
+        if self.current_step >= self.num_steps:
             return 0.0
 
         bid, ask = avellaneda_stoikov(self.minute, self.stock_price, self.call, self.inventory, self.tau, self.config)
@@ -655,7 +654,7 @@ class MarketMakingEnv(gym.Env):
         return (ask - bid)/2
 
     def _get_gm_hfspread(self):
-        if self.current_step >= self.mum_steps:
+        if self.current_step >= self.num_steps:
             return 0.0
         bid, ask = hybrid_quote(1.0, self.current_step * self.dt, self.stock_price, self.call, self.inventory, self.tau, self.possible_values, self.probabilities, self.bid, self.ask, self.mu, 1.0, self.config)
 
