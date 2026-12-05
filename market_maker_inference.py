@@ -26,7 +26,7 @@ def run_day(env, seed, choose_action):
             return float(info["portfolio_value"]) - initial_value
 
 
-def main():
+def main(days=1):
 
     checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
     policy = MarketMaker(checkpoint["n_obs"])
@@ -40,9 +40,7 @@ def main():
         scaled = (torch.tanh(mean) + 1.0) / 2.0
         return torch.stack((scaled[0], 0.5 + 1.5 * scaled[1])).numpy()
 
-    fixed_action = np.array(
-        [config["nu"], config["spread_mult"]], dtype=np.float32
-    )
+    fixed_action = np.array([config["nu"], config["spread_mult"]], dtype=np.float32)
 
     env = MarketMakingEnv(config)
     differences = []
