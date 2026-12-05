@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[2]:
+# In[ ]:
 
 
 from market_maker_env import MarketMakingEnv, config
@@ -9,6 +9,8 @@ from PPO_Market_Maker import MarketMaker
 import torch
 from torch import clamp
 import numpy as np
+import matplotlib.pyplot as plt
+
 
 
 env = MarketMakingEnv(config)
@@ -18,7 +20,8 @@ agent = MarketMaker(n_obs)
 optimizer = torch.optim.Adam(agent.parameters(), lr=3e-4)
 
 def _get_data(env, agent, seed=None):
-    obs, _ = env.reset(seed=seed)
+    obs, info = env.reset(seed=seed)
+    initial_value = float(info["portfolio_value"])
     data = []
 
     while True:
@@ -44,7 +47,13 @@ def _get_data(env, agent, seed=None):
             break
         obs = next_obs
 
-    return data
+    closing_pnl = float(info["portfolio_value"]) - initial_value
+
+    spreads = np.array([row["spread"] for row in env.history], dtype=float)
+    spreads = spreads[np.isfinite(spreads)] 
+    mean_spread = spreads.mean() if spreads.size else np.nan
+
+    return data, closing_pnl, mean_spread
 
 
 def compute_advantages(data, agent, gamma=0.99, lmbda=0.95):
@@ -98,11 +107,17 @@ def ppo_update(agent, optimizer, obs, raw_actions, old_log_probs, advantages, va
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
+    return loss.item()
 
 num_iterations = 2
 days_per_iteration = 2
 ppo_epochs = 4
 minibatch_size = 128
+
+episode_rewards = []
+episode_pnls = []
+episode_spreads = []
+iteration_losses = []
 
 for iteration in range(num_iterations):
     batch_steps = []
@@ -112,43 +127,39 @@ for iteration in range(num_iterations):
 
     for day in range(days_per_iteration):
         seed = iteration * days_per_iteration + day
-        day_steps = _get_data(env, agent, seed=seed)
+        day_steps, closing_pnl, mean_spread = _get_data(env, agent, seed=seed)
 
         day_advantages, day_value_targets = compute_advantages(day_steps, agent)
 
         batch_steps.extend(day_steps)
         batch_advantages.extend(day_advantages)
         batch_value_targets.extend(day_value_targets)
-        daily_rewards.append(sum(step["reward"] for step in day_steps))
+        episode_reward = sum(step["reward"] for step in day_steps)
+        daily_rewards.append(episode_reward)
+        episode_rewards.append(episode_reward)
+        episode_pnls.append(closing_pnl)
+        episode_spreads.append(mean_spread)
 
-    obs = torch.as_tensor(
-        np.stack([step["obs"] for step in batch_steps]), dtype=torch.float32
-    )
-    raw_actions = torch.as_tensor(
-        np.stack([step["raw_action"] for step in batch_steps]), dtype=torch.float32
-    )
-    old_log_probs = torch.tensor(
-        [step["old_log_prob"] for step in batch_steps], dtype=torch.float32
-    )
+    obs = torch.as_tensor(np.stack([step["obs"] for step in batch_steps]), dtype=torch.float32)
+    raw_actions = torch.as_tensor(np.stack([step["raw_action"] for step in batch_steps]), dtype=torch.float32)
+    old_log_probs = torch.tensor([step["old_log_prob"] for step in batch_steps], dtype=torch.float32)
     advantages = torch.tensor(batch_advantages, dtype=torch.float32)
     value_targets = torch.tensor(batch_value_targets, dtype=torch.float32)
 
-    advantages = (advantages - advantages.mean()) / (
-        advantages.std(unbiased=False) + 1e-8
-    )
+    advantages = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
 
     with torch.no_grad():
         new_log_probs, _ = agent.evaluate_action(obs, raw_actions)
         ratio = torch.exp(new_log_probs - old_log_probs)
-        torch.testing.assert_close(
-            ratio, torch.ones_like(ratio), atol=1e-4, rtol=1e-4
-        )
+        torch.testing.assert_close(ratio, torch.ones_like(ratio), atol=1e-4, rtol=1e-4)
+
+    minibatch_losses = []
 
     for _ in range(ppo_epochs):
         shuffled_indices = torch.randperm(len(batch_steps))
 
         for indices in shuffled_indices.split(minibatch_size):
-            ppo_update(
+            loss = ppo_update(
                 agent,
                 optimizer,
                 obs[indices],
@@ -157,6 +168,9 @@ for iteration in range(num_iterations):
                 advantages[indices],
                 value_targets[indices],
             )
+            minibatch_losses.append(loss)
+
+    iteration_losses.append(np.mean(minibatch_losses))
 
     print(
         f"Iteration {iteration + 1}/{num_iterations} | "
@@ -164,9 +178,42 @@ for iteration in range(num_iterations):
         f"mean daily reward={np.mean(daily_rewards):.4f}"
     )
 
+episodes = np.arange(1, len(episode_rewards) + 1)
+iterations = np.arange(1, len(iteration_losses) + 1)
 
-# In[ ]:
+fig, axes = plt.subplots(2, 2, figsize=(12, 7), layout="constrained")
 
+axes[0, 0].plot(iterations, iteration_losses, color="tab:purple")
+axes[0, 0].set(
+    title="PPO loss",
+    xlabel="Training iteration",
+    ylabel="Mean minibatch loss",
+)
 
+axes[0, 1].plot(episodes, episode_rewards, color="tab:blue", alpha=0.65)
+axes[0, 1].set(
+    title="Reward per simulated day",
+    xlabel="Episode",
+    ylabel="Sum of step rewards",
+)
 
+axes[1, 0].plot(episodes, episode_pnls, color="tab:green", alpha=0.65)
+axes[1, 0].axhline(0, color="gray", linestyle="--", linewidth=1)
+axes[1, 0].set(
+    title="Closing PnL per simulated day",
+    xlabel="Episode",
+    ylabel="Change in portfolio value",
+)
+
+axes[1, 1].plot(episodes, episode_spreads, color="tab:orange", alpha=0.65)
+axes[1, 1].set(
+    title="Average quoted spread per simulated day",
+    xlabel="Episode",
+    ylabel="Ask − bid (option price units)",
+)
+
+for ax in axes.flat:
+    ax.grid(alpha=0.25)
+
+plt.show()
 
