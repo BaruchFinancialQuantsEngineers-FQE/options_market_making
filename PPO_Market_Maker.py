@@ -65,16 +65,10 @@ class MarketMaker(nn.Module):
         means, values = self.forward(obs)           
         sig = self.log_std.exp()
         actor_dist = torch.distributions.Normal(means, sig)
-        log_probs = actor_dist.log_prob(raw_action)
+        log_probs = actor_dist.log_prob(action)
         log_prob = log_probs.sum(dim=-1)
 
         return log_prob, values.squeeze(-1)
-
-
-
-
-
-# In[ ]:
 
 
 
