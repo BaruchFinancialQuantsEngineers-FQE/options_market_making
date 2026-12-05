@@ -1,13 +1,17 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[ ]:
+# In[2]:
 
 
-from market_maker_env import MarketMakerEnv, config
+from market_maker_env import MarketMakingEnv, config
 from PPO_Market_Maker import MarketMaker
+import torch
+from torch import clamp
+import numpy as np
 
-env = MarketMakerEnv(config)
+
+env = MarketMakingEnv(config)
 n_obs = env.observation_space.shape[0]
 agent = MarketMaker(n_obs)
 
@@ -29,8 +33,8 @@ def _get_data(env, agent, seed=None):
             "obs": pre_obs,
             "next_obs": next_obs.copy(),
             "raw_action": raw_action.cpu().numpy(),
-            "log_prob": log_prob.item(),
-            "value": value.item(),
+            "old_log_prob": log_prob.item(),
+            "value": values.item(),
             "reward": reward,
             "terminated": terminated,
             "truncated": truncated,
@@ -43,7 +47,7 @@ def _get_data(env, agent, seed=None):
     return data
 
 
-def advantages(data, agent, gamma=0.99, lmbda=0.95):
+def compute_advantages(data, agent, gamma=0.99, lmbda=0.95):
     advantages = [0.0] * len(data)
     values = [0.0] * len(data)
     A_next = 0.0
@@ -70,32 +74,99 @@ def advantages(data, agent, gamma=0.99, lmbda=0.95):
         values[t] = A + step["value"]
         A_next = A
 
-        return advantages, values
+    return advantages, values
 
-def clamp(x, min_v, max_v):
-    return max(min_v, min(x, max_v))
 
-def actor_loss(obs, agent, raw_actions, advantages, old_log_probs):
+def actor_loss(new_log_probs, advantages, old_log_probs):
 
-    new_log_probs, values = agent.evaluate_action(obs, raw_actions)
     ratio = torch.exp(new_log_probs - old_log_probs)
     unclip_obj = ratio*advantages
-    clip_obj = clamp(ratio, 0.8, 1.2) * advantages
+    clip_obj = ratio.clamp(0.8, 1.2) * advantages
     mini = torch.minimum(unclip_obj, clip_obj).mean()
 
     return -mini
 
-def ppo_update(agent, optimizer, obs, raw_actions, old_log_probs,
-               advantages, value_targets):
+def ppo_update(agent, optimizer, obs, raw_actions, old_log_probs, advantages, value_targets):
     new_log_probs, values = agent.evaluate_action(obs, raw_actions)
 
-    policy_loss = actor_loss(new_log_probs, old_log_probs, advantages)
+    policy_loss = actor_loss(new_log_probs, advantages, old_log_probs)
     value_loss = (values - value_targets).square().mean()
     loss = policy_loss + 0.5 * value_loss
+    if not torch.isfinite(loss).item():
+        raise RuntimeError("PPO loss is non-finite")
 
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
+
+num_iterations = 2
+days_per_iteration = 2
+ppo_epochs = 4
+minibatch_size = 128
+
+for iteration in range(num_iterations):
+    batch_steps = []
+    batch_advantages = []
+    batch_value_targets = []
+    daily_rewards = []
+
+    for day in range(days_per_iteration):
+        seed = iteration * days_per_iteration + day
+        day_steps = _get_data(env, agent, seed=seed)
+
+        day_advantages, day_value_targets = compute_advantages(day_steps, agent)
+
+        batch_steps.extend(day_steps)
+        batch_advantages.extend(day_advantages)
+        batch_value_targets.extend(day_value_targets)
+        daily_rewards.append(sum(step["reward"] for step in day_steps))
+
+    obs = torch.as_tensor(
+        np.stack([step["obs"] for step in batch_steps]), dtype=torch.float32
+    )
+    raw_actions = torch.as_tensor(
+        np.stack([step["raw_action"] for step in batch_steps]), dtype=torch.float32
+    )
+    old_log_probs = torch.tensor(
+        [step["old_log_prob"] for step in batch_steps], dtype=torch.float32
+    )
+    advantages = torch.tensor(batch_advantages, dtype=torch.float32)
+    value_targets = torch.tensor(batch_value_targets, dtype=torch.float32)
+
+    advantages = (advantages - advantages.mean()) / (
+        advantages.std(unbiased=False) + 1e-8
+    )
+
+    with torch.no_grad():
+        new_log_probs, _ = agent.evaluate_action(obs, raw_actions)
+        ratio = torch.exp(new_log_probs - old_log_probs)
+        torch.testing.assert_close(
+            ratio, torch.ones_like(ratio), atol=1e-4, rtol=1e-4
+        )
+
+    for _ in range(ppo_epochs):
+        shuffled_indices = torch.randperm(len(batch_steps))
+
+        for indices in shuffled_indices.split(minibatch_size):
+            ppo_update(
+                agent,
+                optimizer,
+                obs[indices],
+                raw_actions[indices],
+                old_log_probs[indices],
+                advantages[indices],
+                value_targets[indices],
+            )
+
+    print(
+        f"Iteration {iteration + 1}/{num_iterations} | "
+        f"steps={len(batch_steps)} | "
+        f"mean daily reward={np.mean(daily_rewards):.4f}"
+    )
+
+
+# In[ ]:
+
 
 
 
