@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[1]:
+# In[2]:
 
 
 from pathlib import Path
@@ -9,13 +9,16 @@ import gymnasium as gym
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
-
+import market_maker_env
 from market_maker_env import MarketMakingEnv, config
 from PPO_Market_Maker import MarketMaker
 
 
-CHECKPOINT = (Path(__file__).resolve().parent/ "checkpoints"/ "ppo_market_maker_50iter.pt")
+PROJECT_DIR = Path(market_maker_env.__file__).resolve().parent
+CHECKPOINT = PROJECT_DIR / "ppo_market_maker_50iter.pt"
 
+print(CHECKPOINT)
+print("Checkpoint exists:", CHECKPOINT.is_file())
 
 def run_day(env, seed, choose_action):
     obs, info = env.reset(seed=seed)
@@ -53,7 +56,7 @@ def main(days=20, initial_seed=2000):
         if env.observation_space.shape != (checkpoint["n_obs"],):
             raise ValueError("Checkpoint observation size does not match the environment")
 
-        for seed in range(start_seed, start_seed + days):
+        for seed in range(initial_seed, initial_seed + days):
             ppo_pnl = run_day(env, seed, ppo_action)
             fixed_pnl = run_day(env, seed, lambda obs: fixed_action)
             difference = ppo_pnl - fixed_pnl
@@ -91,9 +94,8 @@ def main(days=20, initial_seed=2000):
         title="Closing PnL by seed", xlabel="Closing PnL ($)", ylabel="Simulation seed")
     ax_pnl.legend()
 
-    colors = np.where(differences >= 0, "tab:blue", "tab:orange")
-    ax_diff.barh(rows, differences, color=colors)
-    ax_diff.axvline(mean_difference, color="black", linestyle="--", label=f"Mean difference: {mean_difference:+,.2f} USD",)
+    ax_diff.plot(differences, rows, marker="o", linestyle="-", color="tab:blue", label="Difference (PPO - Fixed)")
+    ax_diff.axvline(mean_difference, color="black", linestyle="--", label=f"Mean difference: {mean_difference:+,.2f} USD")
     ax_diff.set(title="Paired PnL difference", xlabel="PPO minus fixed AS + GM ($)")
     ax_diff.legend()
 

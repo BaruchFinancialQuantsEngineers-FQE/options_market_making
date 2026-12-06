@@ -177,6 +177,7 @@ def resting_sizes(cash, inventory, bid, config):
         bid_size = min(bid_size, affordable)
 
     return bid_size, ask_size
+
 def execute_order(cash, inventory, bid, ask, bid_fill, ask_fill, config):
     size = config["quote_size"]
     mult = config["contract_multiplier"]
@@ -871,8 +872,6 @@ def simulate_day(config, *, seed=0):
                 trade["source"] = customer  # Simulation diagnostics only.
                 trades.append(trade)
 
-        # Silence from the last fill to minute-end also carries information.
-        # On a zero-fill minute, this covers the entire interval.
         fill_rate = total_rate * (
             p_buy * (ask_left > 0) + p_sell * (bid_left > 0)
         )
@@ -963,4 +962,16 @@ class MarketMaker(nn.Module):
         self.model = nn.Sequential(
             nn.Linear(
 """        
+
+
+# In[1]:
+
+
+pwd
+
+
+# In[ ]:
+
+
+
 

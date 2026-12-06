@@ -676,3 +676,16 @@ class MarketMakingEnv(gym.Env):
 
         return float(nu), float(spread_mult)
 
+
+
+# In[33]:
+
+
+pwd
+
+
+# In[ ]:
+
+
+
+
