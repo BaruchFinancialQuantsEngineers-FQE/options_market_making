@@ -9,9 +9,9 @@ import gymnasium as gym
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
-import market_maker_env
-from market_maker_env import MarketMakingEnv, config
-from PPO_Market_Maker import MarketMaker
+import src.market_maker_env
+from src.market_maker_env import MarketMakingEnv, config
+from src.PPO_Market_Maker import MarketMaker
 
 
 PROJECT_DIR = Path(market_maker_env.__file__).resolve().parent
