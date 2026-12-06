@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[1]:
+# In[2]:
 
 
 from market_maker_env import MarketMakingEnv, config
@@ -24,6 +24,7 @@ optimizer = torch.optim.Adam(agent.parameters(), lr=3e-4)
 def _get_data(env, agent, seed=None):
     obs, info = env.reset(seed=seed)
     opening_value = float(info["portfolio_value"])
+    data = []
 
     while True:
         pre_obs = obs.copy()

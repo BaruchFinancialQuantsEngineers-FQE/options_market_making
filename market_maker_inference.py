@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[3]:
+# In[1]:
 
 
 from pathlib import Path
@@ -27,7 +27,10 @@ def run_day(env, seed, choose_action):
             return float(info["portfolio_value"]) - initial_value
 
 
-def main(days=1):
+def main(days=20, initial_seed=2000):
+
+    if days < 1:
+        raise ValueError("must be at least 1")
 
     checkpoint = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
     policy = MarketMaker(checkpoint["n_obs"])
@@ -47,7 +50,10 @@ def main(days=1):
     results = []
 
     try:
-        for seed in range(1000, 1000 + days):
+        if env.observation_space.shape != (checkpoint["n_obs"],):
+            raise ValueError("Checkpoint observation size does not match the environment")
+
+        for seed in range(start_seed, start_seed + days):
             ppo_pnl = run_day(env, seed, ppo_action)
             fixed_pnl = run_day(env, seed, lambda obs: fixed_action)
             difference = ppo_pnl - fixed_pnl
@@ -67,7 +73,9 @@ def main(days=1):
     print(f"Mean paired PnL difference: {mean_difference:+,.2f} USD")
     print(f"Days PPO beat fixed: {(differences > 0).sum()}/{len(seeds)}")
 
-    fig, (ax_pnl, ax_diff) = plt.subplots(1, 2, figsize=(12,7), sharey=True, layout="constrained")
+    fig, (ax_pnl, ax_diff) = plt.subplots(
+        1, 2, figsize=(12, 7), sharey=True, layout="constrained"
+    )
 
     ax_pnl.hlines(
         rows,
@@ -79,11 +87,13 @@ def main(days=1):
     ax_pnl.scatter(ppo_pnls, rows, color="tab:blue", label="PPO")
     ax_pnl.set_yticks(rows, labels=seeds.astype(int))
     ax_pnl.invert_yaxis()
-    ax_pnl.set(title="Closing PnL by seed", xlabel="Closing PnL ($)", ylabel="Simulation seed")
+    ax_pnl.set(
+        title="Closing PnL by seed", xlabel="Closing PnL ($)", ylabel="Simulation seed")
     ax_pnl.legend()
 
-    ax_diff.plot(differences, rows, marker="o", linestyle="-", color="tab:blue", label="Difference (PPO - Fixed)")
-    ax_diff.axvline(mean_difference, color="black", linestyle="--", label=f"Mean difference: {mean_difference:+,.2f} USD")
+    colors = np.where(differences >= 0, "tab:blue", "tab:orange")
+    ax_diff.barh(rows, differences, color=colors)
+    ax_diff.axvline(mean_difference, color="black", linestyle="--", label=f"Mean difference: {mean_difference:+,.2f} USD",)
     ax_diff.set(title="Paired PnL difference", xlabel="PPO minus fixed AS + GM ($)")
     ax_diff.legend()
 
@@ -99,7 +109,8 @@ if __name__ == "__main__":
     main(days=1)
 
 
-]
+# In[ ]:
+
 
 
 
