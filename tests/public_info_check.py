@@ -4,7 +4,7 @@
 # In[11]:
 
 
-from market_making_agent import _get_terminal_values, _get_public_likelihoods, _update_public_beliefs, _get_likelihoods, update_beliefs, config
+from src.market_making_agent import _get_terminal_values, _get_public_likelihoods, _update_public_beliefs, _get_likelihoods, update_beliefs, config
 import numpy as np
 
 rng = np.random.default_rng(42)
