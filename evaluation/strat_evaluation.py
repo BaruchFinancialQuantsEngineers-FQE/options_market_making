@@ -4,7 +4,7 @@
 # In[6]:
 
 
-from market_making_agent import simulate_day, config
+from src.market_making_agent import simulate_day, config
 import matplotlib.pyplot as plt
 import numpy as np
 
