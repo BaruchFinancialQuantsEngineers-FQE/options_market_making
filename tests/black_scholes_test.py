@@ -4,8 +4,8 @@
 # In[1]:
 
 
-import market_making_agent
-from market_making_agent import black_scholes
+import src.market_making_agent
+from src.market_making_agent import black_scholes
 
 def prints(call, put):
     print(f"   Call Option: {call}")
