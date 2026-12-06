@@ -8,6 +8,7 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 import torch
+import matplotlib.pyplot as plt
 
 from market_maker_env import MarketMakingEnv, config
 from PPO_Market_Maker import MarketMaker
@@ -43,14 +44,14 @@ def main(days=1):
     fixed_action = np.array([config["nu"], config["spread_mult"]], dtype=np.float32)
 
     env = MarketMakingEnv(config)
-    differences = []
+    results = []
 
     try:
         for seed in range(1000, 1000 + days):
             ppo_pnl = run_day(env, seed, ppo_action)
             fixed_pnl = run_day(env, seed, lambda obs: fixed_action)
             difference = ppo_pnl - fixed_pnl
-            differences.append(difference)
+            results.append((seed, ppo_pnl, fixed_pnl, difference))
             print(
                 f"Seed {seed} | PPO ${ppo_pnl:,.2f} | "
                 f"Fixed ${fixed_pnl:,.2f} | Difference ${difference:+,.2f}",
@@ -59,17 +60,50 @@ def main(days=1):
     finally:
         env.close()
 
-    differences = np.asarray(differences)
-    print(f"Mean paired PnL difference: ${differences.mean():+,.2f}")
-    print(f"Days PPO beat fixed: {(differences > 0).sum()}/{len(differences)}")
+    seeds, ppo_pnls, fixed_pnls, differences = np.asarray(results).T
+    rows = np.arange(len(seeds))
+    mean_difference = differences.mean()
+
+    print(f"Mean paired PnL difference: {mean_difference:+,.2f} USD")
+    print(f"Days PPO beat fixed: {(differences > 0).sum()}/{len(seeds)}")
+
+    fig, (ax_pnl, ax_diff) = plt.subplots(
+        1, 2, figsize=(12, 7), sharey=True, layout="constrained"
+    )
+
+    ax_pnl.hlines(
+        rows,
+        np.minimum(fixed_pnls, ppo_pnls),
+        np.maximum(fixed_pnls, ppo_pnls),
+        color="lightgray",
+    )
+    ax_pnl.scatter(fixed_pnls, rows, color="tab:orange", label="Fixed AS + GM")
+    ax_pnl.scatter(ppo_pnls, rows, color="tab:blue", label="PPO")
+    ax_pnl.set_yticks(rows, labels=seeds.astype(int))
+    ax_pnl.invert_yaxis()
+    ax_pnl.set(
+        title="Closing PnL by seed", xlabel="Closing PnL ($)", ylabel="Simulation seed")
+    ax_pnl.legend()
+
+    colors = np.where(differences >= 0, "tab:blue", "tab:orange")
+    ax_diff.barh(rows, differences, color=colors)
+    ax_diff.axvline(mean_difference, color="black", linestyle="--", label=f"Mean difference: {mean_difference:+,.2f} USD",)
+    ax_diff.set(title="Paired PnL difference", xlabel="PPO minus fixed AS + GM ($)")
+    ax_diff.legend()
+
+    for ax in (ax_pnl, ax_diff):
+        ax.axvline(0, color="gray", linewidth=1)
+        ax.set_axisbelow(True)
+        ax.grid(axis="x", alpha=0.25)
+
+    plt.show()
 
 
 if __name__ == "__main__":
     main(days=1)
 
 
-# In[ ]:
-
+]
 
 
 
