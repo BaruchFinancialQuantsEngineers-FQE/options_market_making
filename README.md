@@ -320,7 +320,13 @@ In its entirety, the most significant limitations of this project are:
 
 
 ## Future Improvements
+The first thing I hope to accomplish is to deploy the agent in a real market scenario using historical data, and test how its learned policies go up against the fluctuations and randomness of the market. This will give us a better idea of how practical the agent is, how well the simulation and environment prepares the agent for the real world, and how profitable the agent is in out-of-sample data.
 
+Secondly, I hope to complicate the informed trading and expand the behavior of informed traders in my simulated market. The problem of the adverse selection implementation, is its simplicity; insider traders do not blend their specialist information into the market. In reality, insider traders know that a huge buy or sell order will signal to the dealer that they have private information about the value of the underlying asset. To hide that signal, they spread out their order across the day and using multiple dealers. This is not yet modelled in my simulation, but its addition will benefit the realism of the market and adverse selection, and in return (hypothetically) lead to the agent performing better in out-of-sample data.
+
+I also plan to expand on the underlying asset's simulation; adding jumps, interventions, stochastic volatility, and clustering. Once these features are added. It will make my simulation all the more closer to how the actual market operates, and expose the agent to more realistic market conditions. Since the simulation is wrapped in the reinforcement learning environment, the environment will adopt this added complexity, and in doing so, will make the training more realistic for the agent - hypothetically improving its performance in out-of-sample data. 
+
+Once, I have developed all these improvements, I will test the agent further. I'll deploy it in real-world scenarios using historical data, and use data analysis to assess how statistically significant the model is at doing its job, and compare it against the baseline (which will be the current release of this project).
 
 ## References
 1. [Avellaneda, M., & Stoikov, S. (2008). High-frequency trading in a limit order book. Quantitative Finance, 8(3), 217–224](https://doi.org/10.1080/14697680701381228) </br>
@@ -333,3 +339,5 @@ Distributed under the Apache-2.0 License. See [LICENSE](LICENSE) for more inform
 My LinkedIn: https://linkedin.com/in/hayden-lekha 
 
 Project Link: https://github.com/BaruchFinancialQuantsEngineers-FQE/options_market_making
+
+Organization Link: https://github.com/BaruchFinancialQuantsEngineers-FQE
