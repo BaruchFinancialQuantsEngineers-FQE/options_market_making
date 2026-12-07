@@ -16,20 +16,31 @@ This project was built to optimize the market making process. A market makers ro
 
 ## Table of Contents
 
-- Project Description
-- Architecture
-- Objectives
-- Chronology
-- Methodology
-- Results
-- Repository Structure
-- Getting Started
-- Limitations
-- Future Improvements
-- References
-- License
+- [Project Description](#project-description)
+- [Architecture](#architecture)
+- [Objectives](#objectives)
+- [Chronology](#chronology)
+- [Methodology](#methodology)
+- [Results](#results)
+- [Repository Structure](#repository-structure)
+- [Getting Started](#getting-started)
+- [Current Limitations](#current-limitations)
+- [Future Improvements](#future-improvements)
+- [References](#references)
+- [License](#license)
+
+## Architecture
+<div align="center">
+  <img width="505" height="787" alt="image" src="https://github.com/user-attachments/assets/6d736efe-5318-46c8-9a81-9966655c7186" />
+</div>
 
 ## Objectives
+
+Rather than strictly reproducing the original theoretical frameworks, this project adapts their pricing and quoting mechanisms into a unified simulated market environment.
+
+Avellaneda-Stoikov and Glosten-Milgrom serve as theoretically informed quoting references, while Proximal Policy Optimization learns to dynamically combine and adjust these references in response to observable market conditions.
+
+MY project is aimed towards the following objectives:
 
 1. Automate the quoting process of the bid and ask
 2. Optimize the spread
@@ -82,7 +93,229 @@ I organized the creation of this project into a ten phase process.
 
 After preparing for a market making competition hosted by Akuna Capital, and learning about market makers and market microstructure I was motivated to pursue this project. In my research, I found that the biggest risk factors that market makers face is insider trading as well as inventory risk.
 
-This project uses a combination of different models. This also means our agent carries several assumptions from each model, but this will be talked about more in the [Limitations] section.
+This project uses a combination of different models to mitigate those risks as well as reinforcement learning to optimize the process. This also means our agent carries several assumptions from each model, but this will be talked about more in the [Limitations](#current-limitations) section.
 
 First to simulate the underlying price, geometric Brownian motion was used. Then to calculate a reference call value Black-Scholes was used. I also used the Kyle's model in my informed traders implementation. This was used to calculate an informed trader's order size, and order aggressiveness. 
 
+Furthermore, the Avellaneda-Stoikov model is used. This model handles the inventory risk by setting up a reservation price.
+
+The project also utilizes the Glosten-Milgrom model which handles the adverse selection by using Bayesian probability to update beliefs on possible insider participation in the market.
+
+After implementing these models, I decided to use a a Proximal Policy Optimization (PPO) algorithm since the combination of the model requires a continuous action space - meaning the model outputs an action that is infinite in its size (the set of the reals from 0-1). The PPO agent learns to dynamically adjust two continuous parameters:
+
+- **Hybrid weighting parameter:** Controls the relative contribution of the Avellaneda–Stoikov and Glosten–Milgrom quoting models.
+- **Spread multiplier:** Adjusts the width of the resulting bid–ask spread according to observed market conditions.
+
+During training, the agent interacts with a simulated options market containing both informed and uninformed traders, learning a quoting policy through portfolio value-based rewards.
+
+
+
+## Results
+
+## Repository Structure 
+```
+options_market_making/
+│
+├── evaluation/                              # Evaluates effects of adding respective stage to simulation
+│   ├── GM_strat_eval.py                                                                  
+│   ├── informed_sim_evaluation.py
+│   └── strat_evaluation.py
+│
+├── model/
+│   └── ppo_market_maker_50iter.pt           # Model weights for baseline PPO agent
+│
+├── src/
+│   ├── PPO_Market_Maker.py                  # Initializes PPO agent
+│   ├── market_maker_env.py                  # Creates the environment for the agent
+│   ├── market_maker_inference.py            # Applying the model to simulations with varying random seeds 
+│   ├── market_making_agent.py               # Foundation code for initial quoting bots              
+│   └── train_ppo.py
+│
+├── strategies/                              # Applies the respective strategy to the simulation
+│   ├── as_market_maker.py                   
+│   ├── basic_quote.py
+│   └── vanilla_bot.py
+│
+├── tests/                                   # Testing accuracy of the respective implementation
+│   ├── public_info_check.py                 
+│   ├── GM_Tests.ipynb
+│   ├── black_scholes_test.py
+│   └── tuning/                              # Tests for different configurations of training parameters     
+|       ├── baseline.py
+|       ├── less_overfit.py
+|       ├── less_variance.py
+|       └── longer_timehorizon.py
+│
+├── metrics_graphs.py                        # Visualization of several metrics across the training
+├── README.md
+├── LICENSE
+├── requirements.txt
+└── .gitignore
+```
+## Getting Started
+
+### Prerequisites
+
+It is necessary that Python 3 and Git are installed on your system. The project relies on the following Python libraries:
+
+- NumPy
+- SciPy
+- PyTorch
+- Gymnasium
+- Matplotlib
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/hlekha/options_market_making.git
+cd options_market_making
+```
+
+### 2. Create a Virtual Environment
+
+```bash
+python -m venv .venv
+```
+
+**Windows:**
+
+```bash
+.venv\Scripts\activate
+```
+
+**macOS/Linux:**
+
+```bash
+source .venv/bin/activate
+```
+
+### 3. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Train the Market-Making Agent
+
+From the root directory, execute:
+
+```bash
+python -m src.train_ppo
+```
+
+Training hyperparameters, including the number of iterations, simulated trading days per iteration, PPO epochs, and minibatch size, can be modified in `src/train_ppo.py`.
+
+### 5. Run the Pretrained Agent
+
+A pretrained PPO checkpoint is provided in:
+
+```text
+model/ppo_market_maker_50iter.pt
+```
+
+To evaluate the trained agent without retraining:
+
+```bash
+python -m src.market_maker_inference
+```
+
+The inference script compares the trained PPO policy against a Avellaneda–Stoikov and Glosten–Milgrom hybrid quoting strategy using identical simulation seeds.
+
+Performance is evaluated through:
+
+- Closing daily profit and loss
+- Average daily PnL
+- Paired PnL differences between strategies
+
+### 6. Evaluate the Market-Making Strategies
+
+Individual components of the market-making framework can be evaluated independently.
+
+**Baseline strategy evaluation:**
+
+```bash
+python -m evaluation.strat_evaluation
+```
+
+**Informed trader simulation:**
+
+```bash
+python -m evaluation.informed_sim_evaluation
+```
+
+**Glosten–Milgrom strategy evaluation:**
+
+```bash
+python -m evaluation.GM_strat_eval
+```
+
+### 7. Customize the Simulation
+
+The simulation configuration can be modified to investigate the agent's behavior under different market conditions, including:
+
+- Underlying asset volatility
+- Option strike price and time to expiration
+- Initial capital and inventory limits
+- Order arrival rates and execution sensitivity
+- Market maker risk aversion
+- Informed trader arrival rates
+- Private signal uncertainty
+- Hybrid quoting weights
+
+This allows users to investigate the effects of inventory risk, adverse selection, and changing market conditions on the agent's quoting behavior and profitability.
+
+## Current Limitations
+
+Due to this project relying on several models, it carries several of the assumptions made with those models as well. Below is a list of the models used and the accompanying assumptions that are carried forward into this project.
+
+#### Black-Scholes
+- Underlying asset follows geometric Brownian motion
+- Returns are lognormally distributed
+- Constant underlying volatility
+- Constant risk-free rate
+- European option
+- No dividends
+- No transaction costs
+
+#### Avellaneda-Stoikov 
+- Orders arrive under a Poisson process
+- Execution intensity decreases with quote distance
+- Exponential execution intensity
+- Market maker is risk averse
+- Finite market-making horizon
+- Market maker has negligible market impact
+
+#### Glosten-Milgrom
+- Information asymmetry exists
+- Informed and uninformed traders exist
+- Market maker doesn't observe trader type
+- Market make has a prior distribution over fundamental value
+- Bid and ask reflect conditional expected value
+
+#### Kyle 
+- Traders possess private information
+- Noise traders exist
+- Informed order size depends on apparent pricing advantage and trader agressiveness
+
+#### PPO 
+- Market structure is of a single underlying and a European call option
+- Initial stock price is $100
+- Strike price is $100
+- Trading horizon is 390 minutes
+- Initial capital is $10,000
+- Initial inventory is 0
+- Market impact is negligible
+- Execution is simulated probabilistically
+- Inventory is bounded (at 10)
+- The reward function is based on incremental changes in portfolio value.
+
+This project's approach of combining models to serve as the foundation for the PPO agent to learn allows it to learn quoting policies where certain classical model assumptions no longer hold. However, since the resulting policy is optimized within the simulated environment it comes with its own limitations.
+
+In its entirety, the most significant limitations of this project are:
+- **Synthetic market environment**: The agent has not been tested against real market data yet.
+- **Constant volatility**: The underlying has no stochastic volatility, or clustering.
+- **Simplified execution**: There is no explexity limit order book, queue position, latency or competition.
+- **Simplified informed trading**: Informed traders do not blend their private information into the market.
+
+
+## Future Improvements
