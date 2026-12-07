@@ -1,0 +1,93 @@
+
+# ==========================================
+# Python cache and compiled files
+# ==========================================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# ==========================================
+# Virtual environments
+# ==========================================
+.venv/
+venv/
+env/
+ENV/
+
+# ==========================================
+# Environment variables and secrets
+# ==========================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ==========================================
+# IDE and editor settings
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ==========================================
+# Jupyter Notebook checkpoints
+# ==========================================
+.ipynb_checkpoints/
+
+# ==========================================
+# Testing and coverage
+# ==========================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# ==========================================
+# Training outputs and experiment logs
+# ==========================================
+runs/
+logs/
+wandb/
+tensorboard/
+lightning_logs/
+
+# ==========================================
+# Generated plots and results
+# ==========================================
+outputs/
+results/
+figures/
+plots/
+
+# ==========================================
+# Model checkpoints
+# ==========================================
+*.pt
+*.pth
+*.ckpt
+
+# Keep your selected trained PPO model
+!model/
+!model/ppo_market_maker_50iter.pt
+
+# ==========================================
+# Build and distribution files
+# ==========================================
+build/
+dist/
+*.egg-info/
+
+# ==========================================
+# OS generated files
+# ==========================================
+.DS_Store
+Thumbs.db
+desktop.ini
