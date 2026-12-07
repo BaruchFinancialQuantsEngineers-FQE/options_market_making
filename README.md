@@ -28,6 +28,7 @@ This project was built to optimize the market making process. A market makers ro
 - [Future Improvements](#future-improvements)
 - [References](#references)
 - [License](#license)
+- [Contact Me](#contact-me)
 
 ## Architecture
 <div align="center">
@@ -40,7 +41,7 @@ Rather than strictly reproducing the original theoretical frameworks, this proje
 
 Avellaneda-Stoikov and Glosten-Milgrom serve as theoretically informed quoting references, while Proximal Policy Optimization learns to dynamically combine and adjust these references in response to observable market conditions.
 
-MY project is aimed towards the following objectives:
+My project is aimed towards the following objectives:
 
 1. Automate the quoting process of the bid and ask
 2. Optimize the spread
@@ -319,3 +320,16 @@ In its entirety, the most significant limitations of this project are:
 
 
 ## Future Improvements
+
+
+## References
+1. [Avellaneda, M., & Stoikov, S. (2008). High-frequency trading in a limit order book. Quantitative Finance, 8(3), 217–224](https://doi.org/10.1080/14697680701381228) </br>
+2. [Glosten, L. R., & Milgrom, P. R. (1985). Bid, ask and transaction prices in a specialist market with heterogeneously informed traders. Journal of Financial Economics, 14(1), 71–100](https://doi.org/10.1016/0304-405x(85)90044-3)
+
+## License
+Distributed under the Apache-2.0 License. See [LICENSE](LICENSE) for more information.
+
+## Contact Me
+My LinkedIn: https://linkedin.com/in/hayden-lekha 
+
+Project Link: https://github.com/BaruchFinancialQuantsEngineers-FQE/options_market_making
