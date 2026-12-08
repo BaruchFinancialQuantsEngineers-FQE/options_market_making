@@ -113,6 +113,102 @@ During training, the agent interacts with a simulated options market containing 
 
 ## Results
 
+The performance of the reinforcement learning-based market-making agent is evaluated through statistics produced in training, severa; hyperparameter experiments, and out-of-sample simulations against the fixed Avellaneda-Stoikov and Glosten-Milgrom hybrid quoting strategy.
+
+Once the model was built, and everything was running flawlessly, I ran an experiment to test different configurations, and see how it affects the performance of the agent, and assess if the expected effect occurs.
+
+### Experimental Setup
+
+Four different models with varying configurations were ran to investigate the effects of optimization intensity, rollout size, and training duration on the learned policy.
+
+| Hyperparameter | Baseline | Reduced Optimization | Increased Rollout Size | Extended Training |
+|---|---:|---:|---:|---:|
+| Training iterations | 50 | 50 | 50 | 150 |
+| Days per iteration | 4 | 4 | 16 | 8 |
+| PPO epochs | 4 | 2 | 4 | 3 |
+| Minibatch size | 128 | 256 | 256 | 256 |
+| Total simulated days | 200 | 200 | 800 | 1,200 |
+| Environment steps | 78,000 | 78,000 | 312,000 | 468,000 |
+
+The baseline configuration serves as a reference for evaluating the alternative training configurations. The experiments investigate whether reduced optimization intensity, increased trajectory collection, or extended training improve policy stability and out-of-sample performance.
+
+#### Training Performance
+
+Training performance is evaluated using the following metrics:
+
+- PPO optimization loss
+- Mean reward per simulated trading day
+- Closing daily profit and loss
+- Average quoted bid-ask spread
+
+These metrics are used to investigate the evolution of the learned policy, optimization stability, profitability, and quoting behavior throughout training.
+
+#### Experiment 1: Baseline Configuration
+<div p align="center">
+  <img width="1209" height="727" alt="train_baseline" src="https://github.com/user-attachments/assets/f956bf54-8b75-4cc2-bd25-e009d39edc8e" />
+</div>
+
+#### Experiment 2: Reduced Optimization Intensity
+
+This experiment investigates whether reducing the number of optimization epochs and increasing minibatch size improves policy generalization by reducing excessive optimization on individual rollout batches.
+
+<div p align="center">
+  <img width="1210" height="727" alt="train_lessoverfit" src="https://github.com/user-attachments/assets/00649d0b-6467-4cc4-a2ad-3916eca0cb9d" />
+</div>
+
+#### Experiment 3: Increased Rollout Size
+
+This experiment investigates whether collecting a larger number of simulated trading trajectories per iteration reduces the variability of policy updates and improves training stability.
+
+<div p align="center">
+  <img width="1207" height="727" alt="train_lessvariance" src="https://github.com/user-attachments/assets/6fc4ad2a-1594-453d-be92-17e61ff6fb1f" />
+</div>
+
+#### Experiment 4: Extended Training
+
+This experiment investigates whether increasing the total number of training iterations and simulated trading days allows the agent to develop a more effective quoting policy.
+
+<div p align="center">
+  <img width="1211" height="726" alt="train_longhorizon" src="https://github.com/user-attachments/assets/e0971fdb-0683-49b4-a029-f05b96bd7424" />
+</div>
+
+#### Out-of-Sample Performance
+
+The trained PPO agent is evaluated against a fixed hybrid Avellaneda-Stoikov and Glosten-Milgrom quoting strategy using varying random seeds. Both strategies are evaluated using the same seeds and market configuration to reduce variability arising from exogenous market dynamics.
+
+Preliminary evaluation across 20 held-out simulated trading days produced the following results:
+
+<div align="center">
+  <img width="1210" height="743" alt="baseline_vs_fixed_20" src="https://github.com/user-attachments/assets/f7f3289e-d611-4e6f-b2de-715b7499ec03" />
+</div>
+
+<div align="center">
+  <img width="488" height="382" alt="perform_vs_baseline" src="https://github.com/user-attachments/assets/10888e0e-7611-4641-aee7-042423fd2196" />
+</div>
+
+| Performance Metric | Result |
+|---|---:|
+| PPO mean daily PnL | $1,195.00 |
+| Fixed hybrid mean daily PnL | $293.73 |
+| Mean paired PnL improvement | $901.28 |
+| Mean difference | $917.22 |
+| PPO outperformance rate | 100% |
+| Simulated trading days | 20 |
+
+These results indicate that the learned quoting policy outperformed the fixed hybrid strategy across all evaluated simulation seeds, generating a relative improvement in mean PnL of 306.8%.
+
+I then expanded the simulation to 50 different seeds to confirm that the performance stays roughly the same, whic is shown below:
+
+<div align="center">
+  <img width="1210" height="742" alt="baseline_vs_fixed_50" src="https://github.com/user-attachments/assets/e3810570-bfd0-4d2b-95d4-17f14b15c00d" />
+</div>
+
+### Discussion
+
+The results suggest that reinforcement learning confirm our hypothesis of improving a fixed hybrid quoting strategy within the simulated market environment. By structuring the action space around the theoretical models, the framework enables the agent to adjust its quoting behavior without learning bid and ask prices entirely from scratch.
+
+However, these results are conditional on the assumptions and parameters of the synthetic market environment. Outperformance across held-out simulation seeds does not necessarily imply generalization across different market regimes or profitability in real financial markets. Additionally, to assess if our objectives are truly satisfied further evaluation is required; other than the model needing to be deployed in real market scenarios it needs to be tested against optimized fixed quoting strategies, alternative market configurations, and risk-adjusted performance metrics.
+
 ## Repository Structure 
 ```
 options_market_making/
