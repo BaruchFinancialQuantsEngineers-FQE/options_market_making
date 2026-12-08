@@ -12,7 +12,7 @@
 
 ## Project Description
 
-This project was built to optimize the market making process. A market makers role in the market is to quote the bid and ask, from which their profit lies within the spread or the difference of the bid and ask. Throughout the day market makers have to constantly adjust the parameters of their models to accommodate for the evolving market conditions. This agent utilizes reinforcement learning to automate that process while attempting the optimize the spread for profit.
+This project was built to optimize the market making process. A market makers role in the market is to quote the bid and ask, from which their profit lies within the spread or the difference of the bid and ask. Throughout the day market makers have to constantly adjust the parameters of their models to accommodate for the evolving market conditions. This agent utilizes reinforcement learning to automate that process while attempting to optimize the spread for profit.
 
 ## Table of Contents
 
@@ -113,7 +113,7 @@ During training, the agent interacts with a simulated options market containing 
 
 ## Results
 
-The performance of the reinforcement learning-based market-making agent is evaluated through statistics produced in training, severa; hyperparameter experiments, and out-of-sample simulations against the fixed Avellaneda-Stoikov and Glosten-Milgrom hybrid quoting strategy.
+The performance of the reinforcement learning-based market-making agent is evaluated through statistics produced in training, several hyperparameter experiments, and out-of-sample simulations against the fixed Avellaneda-Stoikov and Glosten-Milgrom hybrid quoting strategy.
 
 Once the model was built, and everything was running flawlessly, I ran an experiment to test different configurations, and see how it affects the performance of the agent, and assess if the expected effect occurs.
 
@@ -121,6 +121,7 @@ Once the model was built, and everything was running flawlessly, I ran an experi
 
 Four different models with varying configurations were ran to investigate the effects of optimization intensity, rollout size, and training duration on the learned policy.
 
+<div align="center">
 | Hyperparameter | Baseline | Reduced Optimization | Increased Rollout Size | Extended Training |
 |---|---:|---:|---:|---:|
 | Training iterations | 50 | 50 | 50 | 150 |
@@ -129,6 +130,7 @@ Four different models with varying configurations were ran to investigate the ef
 | Minibatch size | 128 | 256 | 256 | 256 |
 | Total simulated days | 200 | 200 | 800 | 1,200 |
 | Environment steps | 78,000 | 78,000 | 312,000 | 468,000 |
+</div>
 
 The baseline configuration serves as a reference for evaluating the alternative training configurations. The experiments investigate whether reduced optimization intensity, increased trajectory collection, or extended training improve policy stability and out-of-sample performance.
 
