@@ -150,7 +150,7 @@ These metrics are used to investigate the evolution of the learned policy, optim
 
 #### Experiment 2: Reduced Optimization Intensity
 
-This experiment investigates whether reducing the number of optimization epochs and increasing minibatch size improves policy generalization by reducing excessive optimization on individual rollout batches.
+This experiment tests if reducing policy updates per iteration encourages less overfitting to short-term noise.
 
 <div p align="center">
   <img width="1210" height="727" alt="train_lessoverfit" src="https://github.com/user-attachments/assets/00649d0b-6467-4cc4-a2ad-3916eca0cb9d" />
@@ -158,7 +158,7 @@ This experiment investigates whether reducing the number of optimization epochs 
 
 #### Experiment 3: Increased Rollout Size
 
-This experiment investigates whether collecting a larger number of simulated trading trajectories per iteration reduces the variability of policy updates and improves training stability.
+This experiment evaluates if expanding data to a wider time-span (16 days per iteration) produces cleaner advantage calculations and stablizes reward evolution.
 
 <div p align="center">
   <img width="1207" height="727" alt="train_lessvariance" src="https://github.com/user-attachments/assets/6fc4ad2a-1594-453d-be92-17e61ff6fb1f" />
@@ -166,7 +166,7 @@ This experiment investigates whether collecting a larger number of simulated tra
 
 #### Experiment 4: Extended Training
 
-This experiment investigates whether increasing the total number of training iterations and simulated trading days allows the agent to develop a more effective quoting policy.
+This experiment assesses the effect of a longer horizon by increasing the number of iterations, it it leads to greater sample efficiency, and how it alters the policy convergence.
 
 <div p align="center">
   <img width="1211" height="726" alt="train_longhorizon" src="https://github.com/user-attachments/assets/e0971fdb-0683-49b4-a029-f05b96bd7424" />
@@ -207,7 +207,9 @@ I then expanded the simulation to 50 different seeds to confirm that the perform
 
 The results suggest that reinforcement learning confirm our hypothesis of improving a fixed hybrid quoting strategy within the simulated market environment. By structuring the action space around the theoretical models, the framework enables the agent to adjust its quoting behavior without learning bid and ask prices entirely from scratch.
 
-However, these results are conditional on the assumptions and parameters of the synthetic market environment. Outperformance across held-out simulation seeds does not necessarily imply generalization across different market regimes or profitability in real financial markets. Additionally, to assess if our objectives are truly satisfied further evaluation is required; other than the model needing to be deployed in real market scenarios it needs to be tested against optimized fixed quoting strategies, alternative market configurations, and risk-adjusted performance metrics.
+However, these results are conditional on the assumptions and parameters of the synthetic market environment. Outperformance across held-out simulation seeds does not necessarily imply generalization across different market regimes or profitability in real financial markets.
+
+Additionally, to assess if our objectives are truly satisfied further evaluation is required; other than the model needing to be deployed in real market scenarios it needs to be tested against optimized fixed quoting strategies, alternative market configurations, and risk-adjusted performance metrics.
 
 ## Repository Structure 
 ```
