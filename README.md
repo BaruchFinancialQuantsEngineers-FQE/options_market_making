@@ -122,6 +122,7 @@ Once the model was built, and everything was running flawlessly, I ran an experi
 Four different models with varying configurations were ran to investigate the effects of optimization intensity, rollout size, and training duration on the learned policy.
 
 <div align="center">
+  
 | Hyperparameter | Baseline | Reduced Optimization | Increased Rollout Size | Extended Training |
 |---|---:|---:|---:|---:|
 | Training iterations | 50 | 50 | 50 | 150 |
@@ -130,6 +131,7 @@ Four different models with varying configurations were ran to investigate the ef
 | Minibatch size | 128 | 256 | 256 | 256 |
 | Total simulated days | 200 | 200 | 800 | 1,200 |
 | Environment steps | 78,000 | 78,000 | 312,000 | 468,000 |
+  
 </div>
 
 The baseline configuration serves as a reference for evaluating the alternative training configurations. The experiments investigate whether reduced optimization intensity, increased trajectory collection, or extended training improve policy stability and out-of-sample performance.
