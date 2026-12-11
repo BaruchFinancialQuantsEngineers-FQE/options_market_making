@@ -190,6 +190,9 @@ Preliminary evaluation across 20 held-out simulated trading days produced the fo
   <img width="488" height="382" alt="perform_vs_baseline" src="https://github.com/user-attachments/assets/10888e0e-7611-4641-aee7-042423fd2196" />
 </div>
 
+
+<div align="center">
+  
 | Performance Metric | Result |
 |---|---:|
 | PPO mean daily PnL | $1,195.00 |
@@ -198,6 +201,8 @@ Preliminary evaluation across 20 held-out simulated trading days produced the fo
 | Mean difference | $917.22 |
 | PPO outperformance rate | 100% |
 | Simulated trading days | 20 |
+
+</div>
 
 These results indicate that the learned quoting policy outperformed the fixed hybrid strategy across all evaluated simulation seeds, generating a relative improvement in mean PnL of 306.8%.
 
